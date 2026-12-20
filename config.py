@@ -84,3 +84,8 @@ REF_BOXES = [  # (x0, y0, x1, y1, 재질) — 가상 사무실 기준 방 (설�
 ]
 REAL_PL_EXP = 2.0          # 출처: 자유공간 (Friis). 잡동사니 손실은 장애물·반사·몸 차단으로 명시
 REAL_NULL_FILL_DB = -40.0  # 패턴 영점 바닥 (확산 산란은 DIFFUSE_LOSS_DB로 따로 더함, 설계자 결정)
+N_LAYOUTS = 20                  # 몬테카를로 무작위 배치 수
+REAL_SEED = 2026
+LAYOUT_AP_CLEARANCE_M = 1.0     # AP 1 m 이내에는 장애물 없음 (설계자 결정)
+LAYOUT_ANCHOR_CLEARANCE_M = 0.5 # 앵커를 막지 않음
+LAYOUT_WALL_MARGIN_M = 0.0      # 상자가 벽에 붙어도 됨
