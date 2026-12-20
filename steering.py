@@ -129,11 +129,20 @@ def walk(path=DEFAULT_PATH, speed=1.0, dt=0.005):
     return t, path[i] + frac * seg[i]
 
 
-def simulate_closed_loop(system, locator, path=DEFAULT_PATH, speed=1.0, dt=0.005):
-    """locator: env.RssiLocator(방식 A) 또는 BeamSweep(방식 B). observe(x, y) → 존 추정."""
+def simulate_closed_loop(system, locator, path=DEFAULT_PATH, speed=1.0, dt=0.005, *, crowd=None, rng=None):
+    """locator: env.RssiLocator(방식 A) 또는 BeamSweep(방식 B). observe(x, y) → 존 추정.
+    현실 채널(system.channel.realistic)이면 추가로: 진행 방향 기준 사용자 몸 차단, crowd(channel.Crowd)의
+    다른 사람 차단, 서보 위치 오차, 간섭원 on/off, 경로 위상 합성(소규모 페이딩), SINR·PHY 속도. rng 필수."""
+    real = system.channel.realistic
+    if real and rng is None:
+        raise ValueError("현실 채널 폐루프에는 rng가 필요합니다")
     t, pos = walk(path, speed, dt)
     az = env.azimuth_deg(pos[:, 0], pos[:, 1])
     tz = env.true_zone(pos[:, 0], pos[:, 1])
+    if real:
+        vel = np.gradient(pos, axis=0)
+        facing = np.degrees(np.arctan2(vel[:, 0], vel[:, 1]))
+        people = crowd.positions(t) if crowd is not None else None
 
     scan_every = int(round(cfg.SCAN_PERIOD_S / dt))
     preds = []
@@ -154,7 +163,11 @@ def simulate_closed_loop(system, locator, path=DEFAULT_PATH, speed=1.0, dt=0.005
         # 1) 10 Hz로 존 추정 → 2회 연속 동일 판정 시 존 변경(히스테리시스)
         #    빔 스윕은 측정 자체에 시간이 걸리므로(locator.delay) 그만큼 늦게 명령이 나감
         if k % scan_every == 0:
-            preds = (preds + [locator.observe(pos[k, 0], pos[k, 1])])[-2:]
+            if real:
+                bk = ch.Blockers(facing[k], None if people is None else people[k])
+                preds = (preds + [locator.observe(pos[k, 0], pos[k, 1], blockers=bk)])[-2:]
+            else:
+                preds = (preds + [locator.observe(pos[k, 0], pos[k, 1])])[-2:]
             if len(preds) == 2 and preds[0] == preds[1] != zone:
                 zone = preds[1]
                 t_cmd = tk + locator.delay + cfg.HOST_LATENCY_S
@@ -170,7 +183,8 @@ def simulate_closed_loop(system, locator, path=DEFAULT_PATH, speed=1.0, dt=0.005
 
         # 3) 기계식: 데드타임 후 일정 각속도로 회전, 도착 후 안정화 시간
         if servo_pending and tk >= servo_pending[0]:
-            servo_target = np.clip(servo_pending[1], -cfg.SERVO_LIMIT_DEG, cfg.SERVO_LIMIT_DEG)
+            tgt = servo_pending[1] + (rng.uniform(-cfg.SERVO_ERR_DEG, cfg.SERVO_ERR_DEG) if real else 0)
+            servo_target = np.clip(tgt, -cfg.SERVO_LIMIT_DEG, cfg.SERVO_LIMIT_DEG)
             servo_cmd_t = servo_pending[2]
             servo_pending = None
             servo_start = None
@@ -184,13 +198,30 @@ def simulate_closed_loop(system, locator, path=DEFAULT_PATH, speed=1.0, dt=0.005
         servo_trace[k] = servo_angle
         butler_trace[k] = butler_beam
 
-        for m, st in (("fixed", 0), ("servo", servo_angle), ("butler", butler_beam)):
-            out[m][k] = system.gain(m, az[k], st)
+    states = {"fixed": np.zeros(len(t)), "servo": servo_trace, "butler": butler_trace}
+    res = dict(t=t, pos=pos, rx=out, true_zone=tz, est_zone=est_zone,
+               servo_angle=servo_trace, butler_beam=butler_trace, latency=latency)
+    if not real:                                       # 기존 계산 그대로 (회귀 정확성)
+        for m in MODES:
+            out[m] = env.received_power_dbm(pos[:, 0], pos[:, 1], system.gain(m, az, states[m]))
+        return res
 
+    # 현실 채널: 상태 기록이 끝난 뒤 전체 시간축을 한 번에 계산 (수신 전력은 판정에 되먹임되지 않음)
+    x, y = pos[:, 0], pos[:, 1]
+    paths = system.channel.paths(x, y)
+    blockers = ch.Blockers(facing, people)
     for m in MODES:
-        out[m] = env.received_power_dbm(pos[:, 0], pos[:, 1], out[m])
-    return dict(t=t, pos=pos, rx=out, true_zone=tz, est_zone=est_zone,
-                servo_angle=servo_trace, butler_beam=butler_trace, latency=latency)
+        out[m] = system.rx_power(m, x, y, states[m], coherent=True, blockers=blockers, paths=paths)
+    res["blocked"] = (ch.blockage_loss_db(paths, ch.Blockers(people=people))[:, 0] > 0
+                      if people is not None else np.zeros(len(t), bool))
+    frames = int(np.ceil(len(t) / scan_every))
+    on = np.repeat(rng.random(frames) < cfg.INTERF_DUTY, scan_every)[:len(t)]
+    i_dbm = np.where(on, ch.interference_dbm(x, y, system.channel.room), -np.inf)
+    n_dbm = ch.noise_floor_dbm()
+    res["interf_on"] = on
+    res["sinr"] = {m: ch.sinr_db(out[m], i_dbm, n_dbm) for m in MODES}
+    res["rate"] = {m: ch.phy_rate_mbps(res["sinr"][m]) for m in MODES}
+    return res
 
 
 class BeamSweep:
