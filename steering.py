@@ -2,6 +2,7 @@
 import numpy as np
 
 import antenna as ant
+import channel as ch
 import config as cfg
 import environment as env
 
@@ -13,15 +14,23 @@ MODE_COLOR = {"fixed": "#888888", "servo": "#1f77b4", "butler": "#d62728"}
 class BeamSystem:
     """방식별 수평면 이득 테이블. 서보는 배열 전체를 회전, 버틀러는 4개 고정 빔 중 선택."""
 
-    def __init__(self, substrate=cfg.FINAL_SUBSTRATE):
+    def __init__(self, substrate=cfg.FINAL_SUBSTRATE, channel=None):
+        """channel: None이면 이상 채널(기존 모델), channel.RealChannel이면 현실 채널."""
+        self.channel = ch.IdealChannel() if channel is None else channel
+        fill = self.channel.null_fill_db
         self.design = ant.design_patch(cfg.SUBSTRATES[substrate])
         eff = self.design["efficiency"]
         self.az = np.arange(-180, 180.01, 0.1)
         self.g_broadside = ant.gain_pattern_dbi(ant.steering_weights(0), self.az, eff,
-                                                cfg.SPLITTER_LOSS_DB)
+                                                cfg.SPLITTER_LOSS_DB, null_fill_db=fill)
         beams, self.beam_angles, self.port_phase = ant.butler_beams()
-        self.g_butler = [ant.gain_pattern_dbi(w, self.az, eff, cfg.BUTLER_LOSS_DB) for w in beams]
+        self.g_butler = [ant.gain_pattern_dbi(w, self.az, eff, cfg.BUTLER_LOSS_DB, null_fill_db=fill)
+                         for w in beams]
         self.zone_angles = self.beam_angles            # 서보도 같은 4방향을 지향 (좌표 추정 없음)
+        front = np.abs(self.az) <= 90                  # 확산 산란용: 전방 반구 선형 평균 이득
+        lin_mean = lambda g: 10 * np.log10(np.mean(10 ** (g[front] / 10)))
+        self.mean_gain_dbi = {"fixed": lin_mean(self.g_broadside), "servo": lin_mean(self.g_broadside),
+                              "butler": np.array([lin_mean(g) for g in self.g_butler])}
 
     def _interp(self, table, az):
         return np.interp((np.asarray(az) + 180) % 360 - 180, self.az, table)
@@ -32,20 +41,76 @@ class BeamSystem:
             return self._interp(self.g_broadside, az)
         if mode == "servo":
             return self._interp(self.g_broadside, np.asarray(az) - state)
-        return self._interp(self.g_butler[int(state)], az)
+        if np.ndim(state) == 0:
+            return self._interp(self.g_butler[int(state)], az)
+        az_b, s_b = np.broadcast_arrays(np.asarray(az, float), np.asarray(state).astype(int))
+        out = np.empty(az_b.shape)
+        for b in range(len(self.g_butler)):
+            m = s_b == b
+            out[m] = self._interp(self.g_butler[b], az_b[m])
+        return out
 
     def state_for_zone(self, mode, zone):
         return {"fixed": 0, "servo": self.zone_angles[zone], "butler": zone}[mode]
+
+    def beam_states(self, mode):
+        """방식별 선택 가능한 빔 상태 (서보도 버틀러와 같은 4방향만 지향)."""
+        return {"fixed": [0], "servo": list(self.zone_angles), "butler": [0, 1, 2, 3]}[mode]
+
+    def _mean_gain(self, mode, state):
+        g = self.mean_gain_dbi[mode]
+        return g[np.asarray(state).astype(int)] if mode == "butler" else g
+
+    def rx_power(self, mode, x, y, state, *, coherent=False, blockers=None, paths=None,
+                 tx_dbm=cfg.TX_POWER_DBM):
+        """위치 (x, y)에서 빔 상태 state로 받은 전력 [dBm].
+        coherent=False: 경로 전력 합(국소 평균), True: 경로 위상까지 더한 순간값(소규모 페이딩 포함)."""
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        if not self.channel.realistic:                 # 기존 계산 순서 그대로 (회귀 정확성)
+            p = env.received_power_dbm(x, y, self.gain(mode, env.azimuth_deg(x, y), state))
+            return p if tx_dbm == cfg.TX_POWER_DBM else p + (tx_dbm - cfg.TX_POWER_DBM)
+        c = self.channel
+        p = c.paths(x, y) if paths is None else paths
+        s = np.asarray(state)
+        g = self.gain(mode, p.az_dep, s[..., None] if s.ndim else state)
+        pp = c.base_dbm(p, tx_dbm, blockers) + g
+        dif = c.diffuse_dbm(p, tx_dbm, self._mean_gain(mode, state))
+        field = c.diffuse_field(p.rx[..., 0], p.rx[..., 1]) if (coherent and dif is not None) else None
+        return ch.combine_dbm(pp, p.phase if coherent else None, dif, field, coherent)
+
+    def _mask(self, P, X, Y):
+        room = self.channel.room
+        if room is not None and room.boxes:
+            P = np.where(room.inside_any(X, Y), np.nan, P)
+        return P
+
+    def oracle_map(self, mode, X, Y):
+        """각 위치에서 가장 센 빔(오라클)의 국소 평균 전력과 그 빔의 beam_states 인덱스 (장애물 안 = nan / -1)."""
+        p = self.channel.paths(X, Y) if self.channel.realistic else None
+        allp = np.stack([self.rx_power(mode, X, Y, s, paths=p) for s in self.beam_states(mode)], -1)
+        idx = np.argmax(allp, -1)
+        best = self._mask(np.take_along_axis(allp, idx[..., None], -1)[..., 0], X, Y)
+        return best, np.where(np.isnan(best), -1, idx)
 
     def coverage_map(self, mode, X, Y, zone_map=None):
         """각 위치에서 (해당 존으로 빔을 돌렸을 때) 수신 전력 [dBm]."""
         az = env.azimuth_deg(X, Y)
         zones = env.true_zone(X, Y) if zone_map is None else zone_map
-        g = np.zeros_like(X)
+        if not self.channel.realistic:                 # 기존 계산 그대로 (회귀 정확성)
+            g = np.zeros_like(X)
+            for z in range(4):
+                m = zones == z
+                g[m] = self.gain(mode, az[m], self.state_for_zone(mode, z))
+            return env.received_power_dbm(X, Y, g)
+        X, Y = np.asarray(X, float), np.asarray(Y, float)
+        p = self.channel.paths(X, Y)
+        P = np.full(X.shape, np.nan)
         for z in range(4):
             m = zones == z
-            g[m] = self.gain(mode, az[m], self.state_for_zone(mode, z))
-        return env.received_power_dbm(X, Y, g)
+            if np.any(m):
+                pz = ch.Paths(*(a[m] for a in p))
+                P[m] = self.rx_power(mode, X[m], Y[m], self.state_for_zone(mode, z), paths=pz)
+        return self._mask(P, X, Y)
 
 
 # ---------------- 폐루프 시뮬레이션 ----------------

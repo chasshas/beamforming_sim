@@ -9,6 +9,7 @@ from typing import NamedTuple
 import numpy as np
 
 import config as cfg
+import environment as env
 
 C0 = cfg.C0
 
@@ -137,6 +138,15 @@ class IdealChannel:
         return Paths(rx, rx[..., None, :], _az(dx, dy)[..., None], _az(-dx, -dy)[..., None],
                      np.hypot(dx, dy)[..., None], z, z.copy())
 
+    def base_dbm(self, paths, tx_dbm, blockers=None):
+        return _base_dbm(self, paths, tx_dbm, blockers)
+
+    def diffuse_field(self, x, y):
+        return np.zeros(np.broadcast(np.asarray(x), np.asarray(y)).shape, complex)
+
+    def diffuse_dbm(self, paths, tx_dbm, mean_gain_dbi):
+        return None
+
 
 class RealChannel:
     """장애물 투과 + 경계벽 1차 반사(영상법) + (선택) 확산 산란."""
@@ -151,7 +161,29 @@ class RealChannel:
         self.pl_exp = cfg.REAL_PL_EXP
         self.null_fill_db = cfg.REAL_NULL_FILL_DB
         self.diffuse_loss_db = cfg.DIFFUSE_LOSS_DB if diffuse else None
-        self.rng = rng
+        if diffuse:                                      # 확산장: 무작위 방향 평면파 합 (공간적으로 일관된 레일리)
+            self._dif_ang = rng.uniform(0, 2 * np.pi, cfg.DIFFUSE_N_WAVES)
+            self._dif_phi = rng.uniform(0, 2 * np.pi, cfg.DIFFUSE_N_WAVES)
+
+    def base_dbm(self, paths, tx_dbm, blockers=None):
+        return _base_dbm(self, paths, tx_dbm, blockers)
+
+    def diffuse_field(self, x, y):
+        """단위 평균 전력 복소 확산장 (위치에 대해 결정적)."""
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        if not self.diffuse:
+            return np.zeros(np.broadcast(x, y).shape, complex)
+        k = 2 * np.pi * self.freq / C0
+        arg = k * (x[..., None] * np.sin(self._dif_ang) + y[..., None] * np.cos(self._dif_ang)) + self._dif_phi
+        return np.exp(1j * arg).sum(-1) / np.sqrt(cfg.DIFFUSE_N_WAVES)
+
+    def diffuse_dbm(self, paths, tx_dbm, mean_gain_dbi):
+        """확산 산란 평균 전력: 빔의 전방 평균 이득으로 받고, LOS 거리 자유공간 손실 − DIFFUSE_LOSS_DB."""
+        if not self.diffuse:
+            return None
+        d = paths.length[..., 0]
+        return (tx_dbm + mean_gain_dbi + cfg.RX_GAIN_DBI
+                - env.path_loss_db(d, self.freq, self.pl_exp) - self.diffuse_loss_db)
 
     # ---- 구간 손실 ----
     def _box_loss(self, p0, p1):
@@ -223,3 +255,37 @@ class RealChannel:
                 phase.append(-2 * np.pi * Lr / lam + np.angle(R))
         return Paths(rx, np.stack(vias, -2), np.stack(az_dep, -1), np.stack(arr_az, -1),
                      np.stack(length, -1), np.stack(loss, -1), np.stack(phase, -1))
+
+
+# =====================================================================
+# 3. 링크 예산과 경로 합성
+# =====================================================================
+def _base_dbm(channel, paths, tx_dbm, blockers=None):
+    """안테나 이득을 뺀 경로별 수신 전력 [dBm] = 송신 + 수신 이득 − 경로손실 − 투과·반사 손실 − 몸 차단."""
+    pl = env.path_loss_db(paths.length, channel.freq, channel.pl_exp)
+    out = tx_dbm + cfg.RX_GAIN_DBI - pl - paths.loss_db
+    if blockers is not None:
+        out = out - blockage_loss_db(paths, blockers)
+    return out
+
+
+def blockage_loss_db(paths, blockers):
+    """사람 몸 차단 손실 (Task 5에서 구현)."""
+    return np.zeros_like(paths.length)
+
+
+def combine_dbm(p_dbm, phase, diffuse_dbm, diffuse_field, coherent):
+    """경로 전력 (..., P)을 하나로 합성 [dBm]. coherent=False: 전력 합, True: 위상 포함 진폭 합."""
+    p_dbm = np.asarray(p_dbm, float)
+    if p_dbm.shape[-1] == 1 and diffuse_dbm is None:
+        return p_dbm[..., 0]
+    with np.errstate(divide="ignore"):
+        if coherent:
+            a = np.sum(10 ** (p_dbm / 20) * np.exp(1j * phase), -1)
+            if diffuse_dbm is not None:
+                a = a + 10 ** (np.asarray(diffuse_dbm) / 20) * diffuse_field
+            return 20 * np.log10(np.maximum(np.abs(a), 1e-15))
+        pw = np.sum(10 ** (p_dbm / 10), -1)
+        if diffuse_dbm is not None:
+            pw = pw + 10 ** (np.asarray(diffuse_dbm) / 10)
+        return 10 * np.log10(np.maximum(pw, 1e-30))

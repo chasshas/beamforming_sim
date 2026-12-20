@@ -89,3 +89,5 @@ REAL_SEED = 2026
 LAYOUT_AP_CLEARANCE_M = 1.0     # AP 1 m 이내에는 장애물 없음 (설계자 결정)
 LAYOUT_ANCHOR_CLEARANCE_M = 0.5 # 앵커를 막지 않음
 LAYOUT_WALL_MARGIN_M = 0.0      # 상자가 벽에 붙어도 됨
+DIFFUSE_LOSS_DB = 15.0          # 확산 산란: 정반사보다 10~20 dB 낮음. 출처: Degli-Esposti et al., IEEE TAP 55(1), 2007 (검증 필요)
+DIFFUSE_N_WAVES = 16            # 확산장을 만드는 평면파 수 (레일리 근사)
