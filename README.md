@@ -7,12 +7,35 @@
 
 ```powershell
 pip install -r requirements.txt
-python main.py                  # 실험 7개 실행 → results/ 에 그래프 + summary.md (약 15초)
+python main.py                  # 이상 실험 7개 + 현실 채널 실험 → results/ 에 그래프 + summary.md (약 2분)
+python main.py --ideal-only     # 이상 조건 실험만 (기존 동작, 약 15초)
+python main.py --layouts 5      # 현실 채널 몬테카를로 배치 수 (기본 20)
 python demo.py                  # 폐루프 라이브 데모 애니메이션 (창으로 재생)
 python demo.py --save demo.gif --speed 4   # 백업 영상용 GIF 저장
 ```
 
 파라미터는 전부 [config.py](config.py)에 있습니다 (주파수, 기판, 방 크기, 앵커 위치, 서보 속도 등).
+
+## 현실 채널 모드
+
+기존 모델은 빈 방에서 AP와 사용자 사이 직접 경로 하나만 있다고 가정합니다 (경로손실 지수 2.5).
+현실 채널 모드는 같은 실험을 아래 요소를 넣은 방에서 다시 하고, `summary.md`에 **이상 / 현실** 두 열로 나란히 적습니다.
+
+| 요소 | 모델 | 근거 |
+|---|---|---|
+| 장애물 | 기둥·유리 칸막이·금속 캐비닛·책장을 직사각형으로 두고 투과 손실 계산 | ITU-R P.2040 재질 슬래브 모델 |
+| 벽 반사 | 옆벽 2개와 뒷벽의 1차 반사 (영상법). 빔 이득은 경로마다 출발 방향에서 계산 | ITU-R P.2040 반사 계수 |
+| 소규모 페이딩 | 경로 위상을 더해 이동 중 신호가 출렁임 + 확산 산란 성분 | 경로 간섭 합성 |
+| 사람 몸 | 사용자가 AP를 등지면 차단, 지나가는 다른 사람 2명 | 15 dB (출처 확인 중) |
+| 잡음·간섭 | 열잡음 + 수신기 잡음지수, 옆방 같은 채널 AP → SINR → 802.11ac PHY 속도 | IEEE 802.11 감도 표 |
+| 하드웨어 | ESP32 비콘 샘플 10% 손실, 서보 위치 오차 ±2° | |
+
+- 결과는 장애물 위치를 무작위로 바꾼 방 20개의 평균과 95% 신뢰구간입니다. 판정은 현실 열 기준이며, 신뢰구간이 기준선에 걸치면 "경계"로 표시합니다.
+- 장애물과 반사가 있으면 사람이 있는 방향의 빔이 늘 최선은 아닙니다. 그래서 "존 정확도"와 함께 "최적 빔 일치율"(그 자리에서 가장 센 빔을 골랐는지)을 보고합니다.
+- 모든 현실 채널 파라미터의 출처는 `config.py` 주석과 `summary.md`의 "파라미터 출처" 표에 있습니다.
+- 전시 모드(`exhibit.py`)와 데모(`demo.py`)는 지금처럼 이상 채널로 동작합니다.
+
+테스트: `pip install -r requirements-dev.txt && python -m pytest`
 
 ## 전시 모드 (자동 실행)
 
@@ -74,7 +97,10 @@ numpy/scipy/matplotlib이 없으면 안내 메시지를 띄웁니다.
 | [antenna.py](antenna.py) | 패치 설계(전송선 모델, 인셋 피드), S11, 4×1 배열 3D 방사패턴·이득, 4×4 버틀러 매트릭스 회로 | RF 설계 파트 |
 | [environment.py](environment.py) | 방 / 경로손실, 태그→앵커 RSSI(섀도잉+페이딩), **존 판별 A: RSSI 핑거프린트 k-NN** | 펌웨어 + 알고리즘 파트 |
 | [steering.py](steering.py) | 고정 / 서보 / 버틀러 빔 모델, **존 판별 B: 빔 스윕**, 폐루프 시간 시뮬레이션(스캔 주기, 히스테리시스, 서보 동역학) | 호스트 + 통합 |
-| [main.py](main.py) | 실험 7개 + 성공 기준 판정표 | 10~11주차 통합 측정 |
+| [channel.py](channel.py) | 현실 채널: 재질 슬래브(P.2040), 장애물·벽 반사 경로, 경로 합성, 사람 몸 차단, 잡음·간섭·PHY 속도 | 현실성 보강 |
+| [rooms.py](rooms.py) | 기준 사무실 배치와 무작위 장애물 배치 | 현실성 보강 |
+| [experiments_real.py](experiments_real.py) | 현실 채널 지표, 몬테카를로(95% 신뢰구간), 그림 04b~09 | 현실성 보강 |
+| [main.py](main.py) | 실험 7개 + 현실 채널 실험 + 성공 기준 판정표 (이상 / 현실) | 10~11주차 통합 측정 |
 | [exhibit.py](exhibit.py) | 전시용 전체화면 자동 순환 (개요 → 빔 원리 → 실시간 추적 → 결과) + 관람객 터치 체험 | 전시 / 발표 |
 | [demo.py](demo.py) | 사용자 이동에 따라 빔이 따라가는 애니메이션 (고정 / 서보+RSSI / 버틀러+RSSI / 버틀러+빔 스윕) | 라이브 데모 / 백업 영상 |
 
@@ -87,7 +113,13 @@ numpy/scipy/matplotlib이 없으면 안내 메시지를 띄웁니다.
 5. `05_zone_accuracy.png` — 존 판별 결과 지도 + 혼동 행렬: A. RSSI 앵커 vs B. 빔 스윕
 6. `06_closed_loop.png` — 사용자 이동 시 수신 전력(4가지 조합), 존 판정(RSSI vs 빔 스윕), 서보 각도
 7. `07_mmwave_scaling.png` — 28 GHz 확장: 필요한 배열 소자 수
-8. `summary.md` — 성공 기준 대비 판정표 + 세부 수치
+8. `04b_coverage_maps_realistic.png` — 현실 채널 커버리지 지도 (기준 사무실, 장애물 표시)
+9. `05b_zone_accuracy_realistic.png` — 현실 채널 판정 지도: 존 틀림 vs 빔 틀림
+10. `06b_closed_loop_realistic.png` — 현실 채널 폐루프: 소규모 페이딩, 사람 차단 구간, PHY 속도
+11. `07b_mmwave_scaling_realistic.png` — 28 GHz 확장 (현실 채널)
+12. `08_model_validation.png` — 모델 검증: 실효 경로손실 vs 3GPP TR 38.901 InH / ITU-R P.1238
+13. `09_factor_breakdown.png` — 요인별 기여도: 현실 요소를 하나씩 더할 때 커버 면적 변화
+14. `summary.md` — 성공 기준 대비 판정표 (이상 / 현실) + 세부 수치 + 모델 한계 + 파라미터 출처
 
 ## 주요 결과 (기본 설정)
 
