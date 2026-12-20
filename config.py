@@ -108,3 +108,4 @@ REAL_RSSI_RESIDUAL_SHADOW_DB = 2.0  # 모델링 안 된 잡동사니에 의한 �
 REAL_SWEEP_NOISE_DB = 1.0       # 빔 스윕 수신 세기 측정 잡음 (페이딩은 경로 합성으로 따로 생김)
 RSSI_DROP_PROB = 0.10           # ESP32 비콘 샘플 손실률 (검증 필요)
 SERVO_ERR_DEG = 2.0             # MG996R 위치 오차·불감대 (검증 필요)
+P1238_OFFICE_N = 31             # ITU-R P.1238 사무실 거리 전력 손실 계수 N. 출처: P.1238 Table 2, 5.2 GHz 행 (검증 필요: 개정판·5.8 GHz 행)
