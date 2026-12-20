@@ -104,3 +104,7 @@ INTERF_DUTY = 0.3               # 간섭원 점유율
 MCS_SENS_DBM = [-82, -79, -77, -74, -70, -66, -65, -64, -59]   # 출처: IEEE 802.11-2016, Table 21-25 (20 MHz) (검증 필요)
 MCS_RATE_MBPS = [6.5, 13, 19.5, 26, 39, 52, 58.5, 65, 78]      # 출처: IEEE 802.11-2016, VHT 20 MHz 1SS 800 ns GI (검증 필요)
 MCS_REF_NOISE_DBM = -91.0       # 표준 감도 값의 가정: −174 + 10·log10(20 MHz) + NF 10 dB → 필요 SINR = 감도 − (−91)
+REAL_RSSI_RESIDUAL_SHADOW_DB = 2.0  # 모델링 안 된 잡동사니에 의한 남은 섀도잉 (설계자 결정)
+REAL_SWEEP_NOISE_DB = 1.0       # 빔 스윕 수신 세기 측정 잡음 (페이딩은 경로 합성으로 따로 생김)
+RSSI_DROP_PROB = 0.10           # ESP32 비콘 샘플 손실률 (검증 필요)
+SERVO_ERR_DEG = 2.0             # MG996R 위치 오차·불감대 (검증 필요)

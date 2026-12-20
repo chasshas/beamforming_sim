@@ -202,19 +202,27 @@ class BeamSweep:
 
     def __init__(self, system, rng):
         self.system, self.rng = system, rng
-        self.beam_shadow = env.ShadowMaps(rng, 4, cfg.BEAM_SHADOW_SIGMA_DB)
+        self.real = system.channel.realistic
+        if not self.real:                              # 현실 채널에서는 기하·페이딩이 빔별 편차를 만든다
+            self.beam_shadow = env.ShadowMaps(rng, 4, cfg.BEAM_SHADOW_SIGMA_DB)
 
-    def measure(self, x, y, n_avg=cfg.SWEEP_SAMPLES):
+    def measure(self, x, y, n_avg=cfg.SWEEP_SAMPLES, blockers=None):
         """빔별 수신 세기 [dBm], shape (..., 4)."""
         x, y = np.asarray(x, float), np.asarray(y, float)
+        if self.real:
+            p = self.system.channel.paths(x, y)
+            P = np.stack([self.system.rx_power("butler", x, y, b, coherent=True, blockers=blockers, paths=p)
+                          for b in range(4)], axis=-1)
+            noise = self.rng.normal(0, cfg.REAL_SWEEP_NOISE_DB, P.shape + (n_avg,)).mean(-1)
+            return np.round(P + noise)
         az = env.azimuth_deg(x, y)
         g = np.stack([self.system.gain("butler", az, b) for b in range(4)], axis=-1)
         p = env.received_power_dbm(x[..., None], y[..., None], g) + self.beam_shadow.at(x, y)
         noise = self.rng.normal(0, cfg.FADING_SIGMA_DB, p.shape + (n_avg,)).mean(-1)
         return np.round(p + noise)
 
-    def observe(self, x, y):
-        m = self.measure(x, y)
+    def observe(self, x, y, *, blockers=None):
+        m = self.measure(x, y, blockers=blockers)
         return int(np.flatnonzero(m == m.max())[0]) if np.ndim(m) == 1 else m.argmax(-1)
 
     def predict_static(self, x, y):

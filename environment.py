@@ -2,6 +2,7 @@
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
+import channel as ch
 import config as cfg
 
 
@@ -63,13 +64,39 @@ class RssiField:
     def _shadow_at(self, x, y):
         return self.shadow.at(x, y)
 
-    def sample(self, x, y, n_avg=1):
-        """위치 (x, y)에서 3개 앵커 RSSI 벡터, n_avg개 샘플 평균. shape (..., 3)."""
+    def sample(self, x, y, n_avg=1, blockers=None):
+        """위치 (x, y)에서 3개 앵커 RSSI 벡터, n_avg개 샘플 평균. shape (..., 3). (이상 모드: blockers 무시)"""
         x, y = np.asarray(x, float), np.asarray(y, float)
         d = np.hypot(x[..., None] - cfg.ANCHORS[:, 0], y[..., None] - cfg.ANCHORS[:, 1])
         mean = cfg.TAG_TX_DBM - path_loss_db(d, cfg.TAG_FREQ, cfg.TAG_PL_EXP) + self._shadow_at(x, y)
         noise = self.rng.normal(0, cfg.FADING_SIGMA_DB, mean.shape + (n_avg,)).mean(-1)
         return np.round(mean + noise)          # ESP32 RSSI는 1 dB 정수
+
+
+class RealRssiField(RssiField):
+    """현실 채널 위의 앵커 RSSI: 같은 방 기하(장애물 투과, 벽 반사)로 평균을 계산하고,
+    모델링 안 된 잡동사니는 작은 남은 섀도잉으로, 순간 변동은 기존 페이딩으로 더한다.
+    태그→앵커 링크는 가역성에 따라 앵커를 송신점으로 놓고 계산한다 (0 dBi 안테나)."""
+
+    def __init__(self, room, rng):
+        self.channels = [ch.RealChannel(room, cfg.TAG_FREQ, rng, tx_pos=a, diffuse=False)
+                         for a in cfg.ANCHORS]
+        self.shadow = ShadowMaps(rng, len(cfg.ANCHORS), cfg.REAL_RSSI_RESIDUAL_SHADOW_DB)
+        self.rng = rng
+
+    def mean(self, x, y, blockers=None):
+        """앵커별 평균 RSSI [dBm] (반올림·페이딩 전), shape (..., 3)."""
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        out = []
+        for c in self.channels:
+            p = c.paths(x, y)
+            out.append(ch.combine_dbm(c.base_dbm(p, cfg.TAG_TX_DBM, blockers), None, None, None, False))
+        return np.stack(out, -1) + self.shadow.at(x, y)
+
+    def sample(self, x, y, n_avg=1, blockers=None):
+        mean = self.mean(x, y, blockers)
+        noise = self.rng.normal(0, cfg.FADING_SIGMA_DB, mean.shape + (n_avg,)).mean(-1)
+        return np.round(mean + noise)
 
 
 # ---------------- 존 판별 (핑거프린트 k-NN) ----------------
@@ -97,11 +124,15 @@ class RssiLocator:
     name = "RSSI 앵커"
     delay = 0.0
 
-    def __init__(self, field, clf):
+    def __init__(self, field, clf, drop_prob=0.0, rng=None):
         self.field, self.clf, self.buf = field, clf, []
+        self.drop_prob, self.rng = drop_prob, rng
 
-    def observe(self, x, y):
-        self.buf = (self.buf + [self.field.sample(x, y)])[-cfg.RSSI_WINDOW:]
+    def observe(self, x, y, *, blockers=None):
+        # 비콘 샘플 손실: 잃은 샘플은 버퍼에 넣지 않는다 (버퍼가 비었으면 손실 무시). drop_prob=0이면 rng 미사용.
+        lost = self.drop_prob > 0 and self.buf and self.rng.random() < self.drop_prob
+        if not lost:
+            self.buf = (self.buf + [self.field.sample(x, y, blockers=blockers)])[-cfg.RSSI_WINDOW:]
         return self.clf.predict(np.mean(self.buf, axis=0))[0]
 
     def predict_static(self, x, y):
