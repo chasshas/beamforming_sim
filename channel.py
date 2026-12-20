@@ -340,3 +340,30 @@ def combine_dbm(p_dbm, phase, diffuse_dbm, diffuse_field, coherent):
         if diffuse_dbm is not None:
             pw = pw + 10 ** (np.asarray(diffuse_dbm) / 10)
         return 10 * np.log10(np.maximum(pw, 1e-30))
+
+
+# =====================================================================
+# 4. 잡음, 간섭, PHY 속도
+# =====================================================================
+def noise_floor_dbm(bw_hz=cfg.BW_HZ, nf_db=cfg.RX_NF_DB):
+    """열잡음 −174 dBm/Hz + 10·log10(대역폭) + 잡음지수."""
+    return -174.0 + 10 * np.log10(bw_hz) + nf_db
+
+
+def interference_dbm(x, y, room, freq=cfg.FREQ):
+    """옆방 같은 채널 AP(cfg.INTERF_POS, 0 dBi)에서 오는 간섭 전력 [dBm]. LOS만, 벽·장애물 투과 손실 포함."""
+    c = RealChannel(room, freq, tx_pos=cfg.INTERF_POS, reflections=False, diffuse=False)
+    p = c.paths(x, y)
+    return c.base_dbm(p, cfg.INTERF_EIRP_DBM)[..., 0]
+
+
+def sinr_db(p_dbm, i_dbm, n_dbm):
+    with np.errstate(divide="ignore"):
+        return np.asarray(p_dbm) - 10 * np.log10(10 ** (np.asarray(i_dbm) / 10) + 10 ** (np.asarray(n_dbm) / 10))
+
+
+def phy_rate_mbps(sinr):
+    """SINR → 802.11ac 20 MHz 1SS PHY 속도 [Mbps] (만족하는 가장 높은 MCS, 없으면 0)."""
+    need = np.asarray(cfg.MCS_SENS_DBM) - cfg.MCS_REF_NOISE_DBM
+    rates = np.concatenate([[0.0], cfg.MCS_RATE_MBPS])
+    return rates[np.searchsorted(need, np.asarray(sinr, float), side="right")]

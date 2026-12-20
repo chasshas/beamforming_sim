@@ -96,3 +96,11 @@ SELF_BODY_HALF_ANGLE_DEG = 60.0 # 진행 방향 뒤쪽 ±60° 안에서 오는 �
 PERSON_RADIUS_M = 0.2           # 사람 몸 = 지름 0.4 m 원
 CROWD_N = 2                     # 지나가는 다른 사람 수
 CROWD_SPEED = 1.2               # [m/s] 보행 속도
+BW_HZ = 20e6                    # 채널 대역폭
+RX_NF_DB = 7.0                  # 수신기 잡음지수. 출처: 일반 Wi-Fi 수신기 값 (검증 필요)
+INTERF_POS = (9.0, 5.0)         # 옆방(오른쪽 벽 너머) 같은 채널 AP (설계자 결정)
+INTERF_EIRP_DBM = 17.0          # 간섭원 EIRP (검증 필요: 국내 5.8 GHz 무선랜 출력 기준)
+INTERF_DUTY = 0.3               # 간섭원 점유율
+MCS_SENS_DBM = [-82, -79, -77, -74, -70, -66, -65, -64, -59]   # 출처: IEEE 802.11-2016, Table 21-25 (20 MHz) (검증 필요)
+MCS_RATE_MBPS = [6.5, 13, 19.5, 26, 39, 52, 58.5, 65, 78]      # 출처: IEEE 802.11-2016, VHT 20 MHz 1SS 800 ns GI (검증 필요)
+MCS_REF_NOISE_DBM = -91.0       # 표준 감도 값의 가정: −174 + 10·log10(20 MHz) + NF 10 dB → 필요 SINR = 감도 − (−91)

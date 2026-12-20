@@ -112,3 +112,24 @@ def test_crowd_stays_in_room_and_is_deterministic():
     assert a.shape == (500, cfg.CROWD_N, 2) and np.array_equal(a, b)
     assert np.all((a[..., 0] >= cfg.ROOM_X[0]) & (a[..., 0] <= cfg.ROOM_X[1]))
     assert np.all((a[..., 1] >= cfg.ROOM_Y[0]) & (a[..., 1] <= cfg.ROOM_Y[1]))
+
+
+def test_noise_floor_default():
+    assert np.isclose(ch.noise_floor_dbm(), -174 + 10 * np.log10(20e6) + 7.0)
+
+
+def test_phy_rate_steps():
+    assert ch.phy_rate_mbps(np.array([0.0, 9.0, 40.0])).tolist() == [0.0, 6.5, 78.0]
+
+
+def test_sinr_combines_interference_and_noise():
+    assert np.isclose(ch.sinr_db(np.array([-60.0]), np.array([-90.0]), -90.0)[0], 30 - 10 * np.log10(2))
+
+
+def test_interference_through_right_wall_is_attenuated():
+    import environment as env
+    import rooms
+    room = rooms.empty_room()
+    i_in = ch.interference_dbm(np.array([5.5]), np.array([5.0]), room)
+    fspl_only = cfg.INTERF_EIRP_DBM - env.path_loss_db(3.5, cfg.FREQ, 2.0)
+    assert i_in[0] < fspl_only - 10
