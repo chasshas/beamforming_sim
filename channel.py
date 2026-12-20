@@ -265,13 +265,64 @@ def _base_dbm(channel, paths, tx_dbm, blockers=None):
     pl = env.path_loss_db(paths.length, channel.freq, channel.pl_exp)
     out = tx_dbm + cfg.RX_GAIN_DBI - pl - paths.loss_db
     if blockers is not None:
-        out = out - blockage_loss_db(paths, blockers)
+        out = out - blockage_loss_db(paths, blockers, channel.tx_pos)
     return out
 
 
-def blockage_loss_db(paths, blockers):
-    """사람 몸 차단 손실 (Task 5에서 구현)."""
-    return np.zeros_like(paths.length)
+@dataclass
+class Blockers:
+    """사람 몸 차단 상태. facing_deg: 사용자 진행 방향(수신점 모양으로 브로드캐스트),
+    people: 다른 사람 위치 (K, 2) 또는 수신점마다 (..., K, 2)."""
+    facing_deg: object = None
+    people: object = None
+
+
+def _wrap180(a):
+    return (np.asarray(a) + 180) % 360 - 180
+
+
+def _seg_point_dist(a, b, c):
+    ab = b - a
+    n2 = np.sum(ab * ab, -1)
+    t = np.clip(np.sum((c - a) * ab, -1) / np.where(n2 == 0, 1.0, n2), 0, 1)
+    return np.hypot(*np.moveaxis(a + t[..., None] * ab - c, -1, 0))
+
+
+def blockage_loss_db(paths, blockers, tx_pos=(0.0, 0.0)):
+    """경로별 사람 몸 차단 손실 [dB] (..., P).
+    자기 몸: 진행 방향 뒤쪽 (180 − SELF_BODY_HALF_ANGLE_DEG 초과)에서 오는 경로.
+    다른 사람: 경로의 두 구간 중 하나가 사람 원(반지름 PERSON_RADIUS_M)을 지나면 사람마다 한 번."""
+    loss = np.zeros(paths.length.shape)
+    if blockers.facing_deg is not None:
+        diff = _wrap180(paths.arr_az - np.asarray(blockers.facing_deg, float)[..., None])
+        loss = loss + np.where(np.abs(diff) > 180 - cfg.SELF_BODY_HALF_ANGLE_DEG, cfg.BODY_LOSS_DB, 0.0)
+    if blockers.people is not None:
+        ppl = np.asarray(blockers.people, float)[..., None, :, :]           # (..., 1, K, 2)
+        via = paths.via[..., :, None, :]                                    # (..., P, 1, 2)
+        rx = paths.rx[..., None, None, :]
+        tx = np.broadcast_to(np.asarray(tx_pos, float), via.shape)
+        rx = np.broadcast_to(rx, via.shape)
+        hit = ((_seg_point_dist(tx, via, ppl) < cfg.PERSON_RADIUS_M)
+               | (_seg_point_dist(via, rx, ppl) < cfg.PERSON_RADIUS_M))
+        loss = loss + hit.sum(-1) * cfg.BODY_LOSS_DB
+    return loss
+
+
+class Crowd:
+    """방 안을 지나가는 다른 사람들: 각자 무작위 두 점 사이를 일정 속도로 왕복."""
+
+    def __init__(self, rng, n=cfg.CROWD_N, speed=cfg.CROWD_SPEED):
+        lo, hi = np.array([cfg.ROOM_X[0], cfg.ROOM_Y[0]]), np.array([cfg.ROOM_X[1], cfg.ROOM_Y[1]])
+        self.a = rng.uniform(lo, hi, (n, 2))
+        self.b = rng.uniform(lo, hi, (n, 2))
+        self.L = np.maximum(np.hypot(*(self.b - self.a).T), 1e-6)
+        self.offset = rng.uniform(0, 2 * self.L)
+        self.speed = speed
+
+    def positions(self, t):
+        s = (np.asarray(t, float)[:, None] * self.speed + self.offset) % (2 * self.L)
+        frac = np.where(s < self.L, s, 2 * self.L - s) / self.L
+        return self.a + frac[..., None] * (self.b - self.a)
 
 
 def combine_dbm(p_dbm, phase, diffuse_dbm, diffuse_field, coherent):

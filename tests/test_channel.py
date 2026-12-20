@@ -77,3 +77,38 @@ def test_tx_on_wall_skips_that_reflection():          # 앵커는 벽 위에 있
     room = ch.Room(cfg.WALLS, ())
     p = ch.RealChannel(room, 2.44e9, diffuse=False, tx_pos=(6.0, 5.0)).paths(np.array([0.0]), np.array([5.0]))
     assert np.isinf(p.loss_db[0, 2]) and np.isfinite(p.loss_db[0, 1])
+
+
+def test_self_body_blocks_paths_from_behind():
+    p = ch.IdealChannel().paths(np.array([0.0]), np.array([5.0]))     # AP는 남쪽(az 180°)에 있음
+    assert ch.blockage_loss_db(p, ch.Blockers(facing_deg=0.0))[0, 0] == cfg.BODY_LOSS_DB   # 북쪽을 보면 등 뒤
+    assert ch.blockage_loss_db(p, ch.Blockers(facing_deg=180.0))[0, 0] == 0
+
+
+def test_person_on_path_blocks_once():
+    p = ch.IdealChannel().paths(np.array([0.0]), np.array([6.0]))
+    people = np.array([[0.05, 3.0], [3.0, 3.0]])
+    assert ch.blockage_loss_db(p, ch.Blockers(people=people))[0, 0] == cfg.BODY_LOSS_DB
+
+
+def test_people_per_position_broadcast():
+    p = ch.IdealChannel().paths(np.array([0.0, 0.0]), np.array([6.0, 6.0]))
+    people = np.array([[[0.0, 3.0]], [[4.0, 3.0]]])                   # (T=2, K=1, 2)
+    assert ch.blockage_loss_db(p, ch.Blockers(people=people))[:, 0].tolist() == [cfg.BODY_LOSS_DB, 0.0]
+
+
+def test_base_dbm_includes_blockage():
+    room = ch.Room(cfg.WALLS, ())
+    c = ch.RealChannel(room, diffuse=False)
+    p = c.paths(np.array([0.0]), np.array([5.0]))
+    d = c.base_dbm(p, 5.0) - c.base_dbm(p, 5.0, ch.Blockers(facing_deg=0.0))
+    assert np.isclose(d[0, 0], cfg.BODY_LOSS_DB)
+
+
+def test_crowd_stays_in_room_and_is_deterministic():
+    t = np.linspace(0, 60, 500)
+    a = ch.Crowd(np.random.default_rng(1)).positions(t)
+    b = ch.Crowd(np.random.default_rng(1)).positions(t)
+    assert a.shape == (500, cfg.CROWD_N, 2) and np.array_equal(a, b)
+    assert np.all((a[..., 0] >= cfg.ROOM_X[0]) & (a[..., 0] <= cfg.ROOM_X[1]))
+    assert np.all((a[..., 1] >= cfg.ROOM_Y[0]) & (a[..., 1] <= cfg.ROOM_Y[1]))

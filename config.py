@@ -91,3 +91,8 @@ LAYOUT_ANCHOR_CLEARANCE_M = 0.5 # 앵커를 막지 않음
 LAYOUT_WALL_MARGIN_M = 0.0      # 상자가 벽에 붙어도 됨
 DIFFUSE_LOSS_DB = 15.0          # 확산 산란: 정반사보다 10~20 dB 낮음. 출처: Degli-Esposti et al., IEEE TAP 55(1), 2007 (검증 필요)
 DIFFUSE_N_WAVES = 16            # 확산장을 만드는 평면파 수 (레일리 근사)
+BODY_LOSS_DB = 15.0             # 사람 몸 차단 손실 @5 GHz 대역. 출처: 인체 차단 측정 문헌 (검증 필요)
+SELF_BODY_HALF_ANGLE_DEG = 60.0 # 진행 방향 뒤쪽 ±60° 안에서 오는 파는 사용자 몸에 가려짐 (설계자 결정)
+PERSON_RADIUS_M = 0.2           # 사람 몸 = 지름 0.4 m 원
+CROWD_N = 2                     # 지나가는 다른 사람 수
+CROWD_SPEED = 1.2               # [m/s] 보행 속도
