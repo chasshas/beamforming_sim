@@ -10,9 +10,9 @@ import antenna as ant
 import config as cfg
 import environment as env
 import steering as st
+from fonts import setup_korean_font
 
-plt.rcParams.update({"font.family": "Malgun Gothic", "axes.unicode_minus": False,
-                     "figure.dpi": 110, "savefig.bbox": "tight"})
+setup_korean_font(**{"figure.dpi": 110, "savefig.bbox": "tight"})
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
 os.makedirs(OUT, exist_ok=True)
 rng = np.random.default_rng(cfg.RNG_SEED)
