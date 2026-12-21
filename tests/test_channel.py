@@ -133,3 +133,22 @@ def test_interference_through_right_wall_is_attenuated():
     i_in = ch.interference_dbm(np.array([5.5]), np.array([5.0]), room)
     fspl_only = cfg.INTERF_EIRP_DBM - env.path_loss_db(3.5, cfg.FREQ, 2.0)
     assert i_in[0] < fspl_only - 10
+
+
+def test_reflections_never_cross_their_own_wall():
+    # 반사점이 부동소수 반올림으로 벽 바깥에 찍혀도 벽 투과 손실이 붙으면 안 된다 (검토 지적 #1)
+    import environment as env
+    import rooms
+    room = rooms.empty_room()
+    _, _, X, Y = env.room_grid()
+    for freq, tx in [(cfg.FREQ, (0.0, 0.0))] + [(cfg.TAG_FREQ, tuple(a)) for a in cfg.ANCHORS]:
+        c = ch.RealChannel(room, freq, diffuse=False, tx_pos=tx)
+        p = c.paths(X, Y)
+        for j, name in enumerate(ch.WALL_ORDER, start=1):
+            if np.all(np.isinf(p.loss_db[..., j])):
+                continue                                  # 송신점이 붙어 있는 벽
+            k, _ = ch._wall_line(name)
+            dv = p.rx - np.where(np.arange(2) == k, 2 * ch._wall_line(name)[1] - np.asarray(tx), np.asarray(tx))
+            cos_i = np.abs(dv[..., k]) / np.hypot(dv[..., 0], dv[..., 1])
+            R, _ = ch.slab_coefficients(*room.walls[name], freq, np.arccos(np.clip(cos_i, 0, 1)))
+            np.testing.assert_allclose(p.loss_db[..., j], ch.loss_db(R), atol=1e-9)

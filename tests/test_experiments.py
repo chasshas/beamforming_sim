@@ -36,3 +36,16 @@ def test_masked_fraction_excludes_nan():
 def test_monte_carlo_keys_consistent():
     mc = er.run_monte_carlo(n_layouts=2, closed_loop=False)
     assert mc and all(len(v) == 2 for v in mc.values())
+
+
+def test_improvement_is_nan_when_fixed_coverage_zero():
+    # 송신 전력을 크게 낮추면 고정 빔 커버 면적이 0이 될 수 있다: 몬테카를로가 멈추면 안 된다
+    assert np.isnan(er.improvement({"cov_fixed": 0.0, "cov_servo_rssi": 0.1,
+                                    "cov_butler_rssi": 0.2, "cov_butler_sweep": 0.3}))
+    assert np.isclose(er.improvement({"cov_fixed": 0.4, "cov_servo_rssi": 0.6,
+                                      "cov_butler_rssi": 0.8, "cov_butler_sweep": 0.9}), 0.5)
+
+
+def test_rank_note_reports_position_in_distribution():
+    assert er.rank_note(0.45, [0.2, 0.3, 0.35, 0.4]) == "무작위 배치 4개 모두보다 높음 (범위 20.0%~40.0%)"
+    assert er.rank_note(0.32, [0.2, 0.3, 0.35, 0.4]) == "무작위 배치 4개 중 2개보다 높음 (범위 20.0%~40.0%)"

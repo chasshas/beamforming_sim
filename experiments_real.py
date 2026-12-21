@@ -48,6 +48,22 @@ def frac_ge(P, th=TH):
     return float(np.mean(P[ok] >= th)) if np.any(ok) else np.nan
 
 
+def improvement(m):
+    """커버 면적 개선율 = 실제 판정 3방식 중 최솟값 / 고정 빔 − 1 (고정 빔 커버 면적이 0이면 nan)."""
+    worst = min(m["cov_servo_rssi"], m["cov_butler_rssi"], m["cov_butler_sweep"])
+    return worst / m["cov_fixed"] - 1 if m["cov_fixed"] > 0 else np.nan
+
+
+def rank_note(ref, values):
+    """기준 방 값이 무작위 배치 분포의 어디쯤인지 한 줄로."""
+    v = np.asarray(values, float)
+    v = v[~np.isnan(v)]
+    rng = f"(범위 {v.min():.1%}~{v.max():.1%})"
+    k = int(np.sum(v < ref))
+    where = "모두보다 높음" if k == len(v) else ("모두보다 낮음" if k == 0 else f"중 {k}개보다 높음")
+    return f"무작위 배치 {len(v)}개 {where} {rng}"
+
+
 # ---------------------------------------------------------------- 배치별 지표
 def make_real_locators(system, room, rng):
     field = env.RealRssiField(room, rng)
@@ -97,8 +113,7 @@ def evaluate_layout(room, seed, res=0.2, closed_loop=True):
         miss = pz != oidx
         loss = (oracle["butler"] - _pick(s["allp"]["butler"], pz))[miss]
         out[f"sel_loss_{key}"] = float(np.median(loss)) if loss.size else 0.0
-    out["improvement"] = min(out["cov_servo_rssi"], out["cov_butler_rssi"], out["cov_butler_sweep"]) \
-        / out["cov_fixed"] - 1
+    out["improvement"] = improvement(out)
     if closed_loop:
         out.update(_loop_metrics(system, locs, room, rng))
     return out

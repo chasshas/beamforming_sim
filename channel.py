@@ -203,7 +203,8 @@ class RealChannel:
                 continue
             k, w = _wall_line(name)
             a, b = p0[..., k] - w, p1[..., k] - w
-            cross = a * b < 0
+            eps = 1e-9                                       # 끝점이 벽 위(반사점, 벽에 붙은 수신점)면 통과 아님
+            cross = (a * b < 0) & (np.abs(a) > eps) & (np.abs(b) > eps)
             if not np.any(cross):
                 continue
             o = 1 - k                                        # 벽을 따라가는 축
@@ -240,6 +241,7 @@ class RealChannel:
                 den = dv[..., k]
                 t = (w - img[..., k]) / np.where(den == 0, 1.0, den)
                 via = img + t[..., None] * dv
+                via[..., k] = w                              # 반올림으로 벽 바깥에 찍히지 않도록 벽 위에 고정
                 cos_i = np.abs(dv[..., k]) / np.maximum(Lr, 1e-12)
                 mat, th = self.room.walls[name]
                 R, _ = slab_coefficients(mat, th, self.freq, np.arccos(np.clip(cos_i, 0, 1)))

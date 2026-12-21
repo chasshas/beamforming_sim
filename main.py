@@ -537,8 +537,15 @@ def _real_sections():
         L.append(f"- {er.LOOP_STYLE[k][0]}: -60 dBm 미만 시간 {_ci(f'loop_outage_{k}', '{:.0%}')[0]}, "
                  f"평균 수신 {_ci(f'loop_mean_{k}', '{:.1f} dBm')[0]}, "
                  f"평균 PHY 속도 {_ci(f'loop_rate_{k}', '{:.0f} Mbps')[0]}")
+    keys = {"fixed": "cov_fixed", "servo": "cov_servo_oracle", "butler": "cov_butler_oracle"}
     L += ["", "### 기준 사무실 (그림 04b~09)",
-          "- 최적 빔 커버 면적: " + " / ".join(f"{st.MODE_LABEL[m]} {v:.1%}" for m, v in ref["coverage"].items()),
+          "그림은 기준 사무실 한 곳의 값이다. 이 배치가 무작위 배치 분포에서 어디쯤인지 함께 적는다 "
+          "(표의 판정은 무작위 배치 평균 기준).",
+          "- 최적 빔 커버 면적:"]
+    L += [f"  - {st.MODE_LABEL[m]} {v:.1%}: {er.rank_note(v, mc[keys[m]])}" for m, v in ref["coverage"].items()]
+    L += ["- 현실 조건의 고정 빔 커버 면적이 이상 조건보다 높게 나오는 이유: 이상 모델은 실내 잡동사니 손실을 "
+          "경로손실 지수 2.5에 뭉뚱그려 넣었고, 현실 모델은 자유공간(n=2)에 장애물·반사·몸 차단을 따로 더한다. "
+          "장애물이 적은 방에서는 n=2.5가 더 비관적이다 (그림 08에서 3GPP InH LOS 대비 +1.5 dB, 그림 09 1→2단계).",
           f"- 버틀러 + 빔 스윕 폐루프 평균 PHY 속도: 간섭 없음 {ref['rate']['off']:.0f} Mbps → "
           f"간섭 있음 {ref['rate']['on']:.0f} Mbps",
           "- 송신 전력 민감도 (고정 → 서보 / 버틀러, 최적 빔):"]
