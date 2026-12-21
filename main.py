@@ -199,7 +199,10 @@ def stats(v):
     """평균, 평균의 95% 신뢰구간 반폭, 환경 간 5~95 백분위."""
     v = np.asarray(v, float)
     half = CI_Z * v.std(ddof=1) / np.sqrt(len(v)) if len(v) > 1 else np.nan
-    return dict(mean=v.mean(), half=half, lo=v.mean() - half, hi=v.mean() + half,
+    lo = v.mean() - half
+    if v.min() >= 0:              # 음수가 될 수 없는 양(비율, 손실)은 정규 근사 하한을 0에서 자름
+        lo = max(lo, 0.0)
+    return dict(mean=v.mean(), half=half, lo=lo, hi=v.mean() + half,
                 p5=np.percentile(v, 5), p95=np.percentile(v, 95), n=len(v))
 
 
@@ -539,8 +542,8 @@ def _git_commit():
     try:
         rev = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=here, capture_output=True,
                              text=True, timeout=5).stdout.strip()
-        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no", "--", ".",
-                                ":(exclude)results"], cwd=here,
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no", "--", "*.py"],
+                               cwd=here,
                                capture_output=True, text=True, timeout=5).stdout.strip()
         return (rev + (" (수정 사항 있음)" if dirty else "")) if rev else "알 수 없음"
     except Exception:
@@ -615,7 +618,8 @@ def write_summary():
          "— (기준값 미정)"),
         ("빔 전환 지연: 모터 ≤ 700 ms",
          f"무작위 경로 {cfg.MC_LOOP_RUNS}개 중 최대 {np.nanmax(R['loop_mc_raw']['lat_servo_max'])*1e3:.0f} ms, "
-         f"최악 이론치 {R['servo_worst']*1e3:.0f} ms", ok(R["servo_worst"] <= 0.7)),
+         f"최악 이론치 {R['servo_worst']*1e3:.0f} ms (시뮬레이션 시간 간격 5 ms 때문에 실측이 수 ms 클 수 있음)",
+         ok(max(R["servo_worst"], np.nanmax(R["loop_mc_raw"]["lat_servo_max"])) <= 0.7)),
         ("빔 전환 지연: 전자식 ≤ 50 ms",
          f"RSSI 판정 시 최대 {np.nanmax(R['loop_mc_raw']['lat_butler_max'])*1e3:.1f} ms, 빔 스윕 시 최대 "
          f"{np.nanmax(R['loop_mc_raw']['lat_sweep_max'])*1e3:.1f} ms (스윕 측정 {st.BeamSweep.delay*1e3:.0f} ms 포함)",
