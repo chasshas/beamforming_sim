@@ -63,3 +63,49 @@ SWITCH_TIME_S = 1e-6            # SP4T 스위칭 (수 µs 이하)
 FREQ_MMWAVE = 28e9
 
 RNG_SEED = 7
+
+# ---------------- 현실 채널 ----------------
+# 재질 전기 특성. ITU-R P.2040은 개정판마다 표 3 값이 다를 수 있다. 아래는 P.2040-3 값.
+MATERIALS = {            # 출처: ITU-R P.2040-3 (2023), Table 3, 식 (57)·(58) (εr' = a·f^b, σ = c·f^d, f [GHz]) — MathWorks buildingMaterialPermittivity 문서의 Table 3 재현본으로 대조 (ITU 원문 PDF는 열지 못함)
+    "concrete":     (5.24, 0.0, 0.0462, 0.7822),
+    "plasterboard": (2.73, 0.0, 0.0085, 0.9395),
+    "wood":         (1.99, 0.0, 0.0047, 1.0718),
+    "glass":        (6.31, 0.0, 0.0036, 1.3394),
+    "metal":        (1.0,  0.0, 1e7,    0.0),
+}
+WALLS = {"left": ("concrete", 0.20), "right": ("concrete", 0.20), "back": ("concrete", 0.20)}  # 경계벽 (반사면)
+REF_BOXES = [  # (x0, y0, x1, y1, 재질) — 가상 사무실 기준 방 (설계자 결정)
+    (-2.7, 4.3, -2.3, 4.7, "concrete"),   # 기둥
+    ( 2.8, 6.3,  3.2, 6.7, "concrete"),   # 기둥
+    (-6.0, 7.0, -2.5, 7.012, "glass"),    # 유리 칸막이 12 mm
+    ( 4.4, 2.5,  5.0, 3.7, "metal"),      # 캐비닛
+    (-5.0, 2.0, -4.4, 3.2, "metal"),      # 캐비닛
+    (-1.0, 8.8,  1.0, 9.2, "wood"),       # 책장
+]
+REAL_PL_EXP = 2.0          # 출처: 자유공간 (Friis). 잡동사니 손실은 장애물·반사·몸 차단으로 명시
+REAL_NULL_FILL_DB = -40.0  # 패턴 영점 바닥 (확산 산란은 DIFFUSE_LOSS_DB로 따로 더함, 설계자 결정)
+N_LAYOUTS = 20                  # 몬테카를로 무작위 배치 수
+REAL_SEED = 2026
+LAYOUT_AP_CLEARANCE_M = 1.0     # AP 1 m 이내에는 장애물 없음 (설계자 결정)
+LAYOUT_ANCHOR_CLEARANCE_M = 0.5 # 앵커를 막지 않음
+LAYOUT_WALL_MARGIN_M = 0.0      # 상자가 벽에 붙어도 됨
+DIFFUSE_LOSS_DB = 15.0          # 확산 산란 세기 (정반사 대비). 모델 근거: Degli-Esposti et al., "Measurement and modelling of scattering from buildings", IEEE TAP 55(1), pp.143-153, 2007 (검증 필요: 15 dB라는 수치는 논문에서 확인하지 못한 가정)
+DIFFUSE_N_WAVES = 16            # 확산장을 만드는 평면파 수 (레일리 근사)
+BODY_LOSS_DB = 15.0             # 사람 몸 차단 손실. 근거: 5 GHz 사무실 측정에서 사람이 직접 경로를 평균 10~15 dB 감쇠 (Ericsson 측정, arXiv:1607.00226 재인용) (검증 필요: 1차 문헌 미확인)
+SELF_BODY_HALF_ANGLE_DEG = 60.0 # 진행 방향 뒤쪽 ±60° 안에서 오는 파는 사용자 몸에 가려짐 (설계자 결정)
+PERSON_RADIUS_M = 0.2           # 사람 몸 = 지름 0.4 m 원
+CROWD_N = 2                     # 지나가는 다른 사람 수
+CROWD_SPEED = 1.2               # [m/s] 보행 속도
+BW_HZ = 20e6                    # 채널 대역폭
+RX_NF_DB = 7.0                  # 수신기 잡음지수 (가정: 출처 없음. 표준 감도 표는 NF 10 dB를 가정)
+INTERF_POS = (9.0, 5.0)         # 옆방(오른쪽 벽 너머) 같은 채널 AP (설계자 결정)
+INTERF_EIRP_DBM = 17.0          # 간섭원 EIRP (가정: 일반 AP 수준. 국내 기준 10 mW/MHz는 KC 시험성적서 재인용으로만 확인, 법령 원문 미확인)
+INTERF_DUTY = 0.3               # 간섭원 점유율
+MCS_SENS_DBM = [-82, -79, -77, -74, -70, -66, -65, -64, -59]   # 출처: IEEE Std 802.11-2020 Table 21-25 (VHT 최소 수신 감도, 20 MHz) — MathWorks 802.11ac 감도 시험 예제로 대조
+MCS_RATE_MBPS = [6.5, 13, 19.5, 26, 39, 52, 58.5, 65, 78]      # 출처: IEEE 802.11ac VHT MCS 표, 20 MHz 1SS 800 ns GI (MCS9는 20 MHz 미허용) (검증 필요: MCS0~1만 대조)
+MCS_REF_NOISE_DBM = -91.0       # 표준 감도 값의 가정: −174 + 10·log10(20 MHz) + NF 10 dB → 필요 SINR = 감도 − (−91)
+REAL_RSSI_RESIDUAL_SHADOW_DB = 2.0  # 모델링 안 된 잡동사니에 의한 남은 섀도잉 (설계자 결정)
+REAL_SWEEP_NOISE_DB = 1.0       # 빔 스윕 수신 세기 측정 잡음 (페이딩은 경로 합성으로 따로 생김)
+RSSI_DROP_PROB = 0.10           # ESP32 비콘 샘플 손실률 (가정: 출처 없음, 실측으로 교체 권장)
+SERVO_ERR_DEG = 2.0             # MG996R 위치 오차·불감대 (가정: 출처 없음, 실측으로 교체 권장)
+P1238_OFFICE_N = 31             # ITU-R P.1238 사무실 거리 전력 손실 계수 N. 출처: P.1238-3 Table 2, 5.2 GHz 사무실 행 (5.8 GHz 행은 ITU 원문에서 찾지 못함)

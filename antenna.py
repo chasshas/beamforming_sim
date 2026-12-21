@@ -89,7 +89,7 @@ def _array_power(weights, ux, uy, freq, spacing_wl):
 
 
 def gain_pattern_dbi(weights, az_deg, efficiency=1.0, loss_db=0.0,
-                     freq=cfg.FREQ, spacing_wl=cfg.SPACING_WL):
+                     freq=cfg.FREQ, spacing_wl=cfg.SPACING_WL, null_fill_db=cfg.NULL_FILL_DB):
     """수평면(방위각 az, 0°=정면) 실이득 [dBi]. 지향성은 3차원 전구면 적분으로 계산."""
     weights = np.asarray(weights, complex)
     th = np.linspace(0, np.pi, 91)
@@ -99,7 +99,8 @@ def gain_pattern_dbi(weights, az_deg, efficiency=1.0, loss_db=0.0,
     prad = np.sum(U * np.sin(T)) * (th[1] - th[0]) * (ph[1] - ph[0])
     az = np.radians(az_deg)
     u_h = _array_power(weights, np.sin(az), np.cos(az), freq, spacing_wl)
-    u_h = u_h + U.max() * 10 ** (cfg.NULL_FILL_DB / 10)        # 실내 산란으로 영점이 메워짐
+    if null_fill_db is not None:
+        u_h = u_h + U.max() * 10 ** (null_fill_db / 10)        # 실내 산란으로 영점이 메워짐
     return 10 * np.log10(4 * np.pi * u_h / prad * efficiency) - loss_db
 
 

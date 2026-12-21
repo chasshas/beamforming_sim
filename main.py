@@ -1,5 +1,12 @@
-"""전체 실험 실행: python main.py  →  results/ 에 그래프 7장 + summary.md 생성."""
+"""전체 실험 실행: python main.py  →  results/ 에 그래프 + summary.md 생성.
+
+    python main.py                 # 이상 실험 7개 + 현실 채널 실험 (기준 사무실 그림 + 무작위 배치 몬테카를로)
+    python main.py --ideal-only    # 이상 실험만 (기존 동작, 약 15초)
+    python main.py --layouts 5     # 몬테카를로 배치 수 (기본 config.N_LAYOUTS)
+"""
+import argparse
 import os
+import re
 
 import matplotlib
 matplotlib.use("Agg")
@@ -9,14 +16,16 @@ import numpy as np
 import antenna as ant
 import config as cfg
 import environment as env
+import experiments_real as er
 import steering as st
 
-plt.rcParams.update({"font.family": "Malgun Gothic", "axes.unicode_minus": False,
+plt.rcParams.update({"font.family": ["Malgun Gothic", "AppleGothic", "NanumGothic"], "axes.unicode_minus": False,
                      "figure.dpi": 110, "savefig.bbox": "tight"})
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
 os.makedirs(OUT, exist_ok=True)
 rng = np.random.default_rng(cfg.RNG_SEED)
-R = {}   # 요약용 결과
+R = {}   # 요약용 결과 (이상)
+RR = {}  # 요약용 결과 (현실): "mc" = 배치별 지표 목록, "ref" = 기준 사무실 값
 SWEEP_COLOR = "#9467bd"
 
 
@@ -356,7 +365,63 @@ def exp_mmwave(sys_):
 
 
 # ---------------------------------------------------------------- 요약
-def write_summary():
+def _ci(key, fmt="{:.1%}", scale=1.0):
+    m, lo, hi = er.ci95(np.asarray(RR["mc"][key], float) * scale)
+    return f"{fmt.format(m)} [{fmt.format(lo)}, {fmt.format(hi)}]", (m, lo, hi)
+
+
+def _real_rows(n):
+    """성공 기준 표의 현실 열: (텍스트, 판정)."""
+    mc = RR["mc"]
+    imp, (_, lo, hi) = _ci("improvement", "{:+.0%}")
+    cov = lambda k: _ci(k)[0]
+    rows = [("채널과 무관", None), ("채널과 무관", None),
+            (f"개선율 {imp}. 고정 {cov('cov_fixed')} → 실제 판정 시 RSSI 서보 {cov('cov_servo_rssi')} / "
+             f"RSSI 버틀러 {cov('cov_butler_rssi')} / 빔 스윕 버틀러 {cov('cov_butler_sweep')}",
+             er.verdict(lo, hi, 0.25))]
+    for key in ("rssi", "sweep"):
+        acc, (_, lo, hi) = _ci(f"acc_{key}")
+        rows.append((f"{acc}. 최적 빔 일치 {_ci(f'oracle_match_{key}')[0]}, 이동 경로 {_ci(f'track_acc_{key}')[0]}",
+                     er.verdict(lo, hi, 0.9)))
+    srv, (_, lo, hi) = _ci("lat_servo_max", "{:.0f} ms", 1e3)
+    rows.append((f"최대 {srv}", er.verdict(lo / 1e3, hi / 1e3, 0.7, higher_is_better=False)))
+    el = np.maximum(mc["lat_butler_max"], mc["lat_sweep_max"])
+    m, lo, hi = er.ci95(el * 1e3)
+    rows.append((f"최대 {m:.0f} ms [{lo:.0f}, {hi:.0f}] (빔 스윕 측정 포함)",
+                 er.verdict(lo / 1e3, hi / 1e3, 0.05, higher_is_better=False)))
+    return rows
+
+
+def _source_rows():
+    """config.py 현실 채널 절의 파라미터와 출처 주석."""
+    text = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.py"), encoding="utf-8").read()
+    sec = text[text.index("# ---------------- 현실 채널"):]
+    rows = []
+    for ln in sec.splitlines():
+        mm = re.match(r"^([A-Z0-9_]+)\s*=\s*(.*?)\s*(?:#\s*(.*))?$", ln)
+        if not mm:
+            continue
+        name, val, note = mm.groups()
+        if name == "MATERIALS":
+            val = "콘크리트·석고보드·목재·유리·금속 (a, b, c, d)"
+        elif name == "REF_BOXES":
+            val = "기둥 2, 유리 칸막이 1, 금속 캐비닛 2, 책장 1"
+        rows.append(f"| `{name}` | {val.replace('|', '/')} | {(note or '—').replace('|', '/')} |")
+    return rows
+
+
+LIMITS = [
+    "2차원 모델: 천장·바닥 반사와 고각 패턴은 없다. AP는 높게 설치되어 책상 같은 낮은 가구는 시야를 막지 않는다고 본다.",
+    "경계벽(옆벽 2, 뒷벽)의 1차 반사만 계산한다. 2차 이상 반사와 모서리 회절은 없다. 내부 장애물은 반사하지 않고 투과 손실만 준다.",
+    "장애물 투과 손실은 교차 길이를 두께로 한 수직 입사 슬래브 모델로 근사한다.",
+    "확산 산란은 빔의 전방 평균 이득으로 받는 레일리 성분으로 근사하며, 사람 몸 차단을 받지 않는다.",
+    "간섭은 옆방 AP 1대의 SINR로 계산한다. 실제 Wi-Fi의 CSMA/CA(채널 양보)는 모델링하지 않았다.",
+    "3GPP InH 곡선과 비교할 때 3차원 거리 대신 2차원 거리를 썼다.",
+    "몬테카를로 배치는 기준 방과 같은 장애물 6개의 위치·방향만 바꾼다 (방 크기·재질은 고정).",
+]
+
+
+def write_summary(real):
     cov = R["coverage"]
     rel = (cov["butler"] - cov["fixed"]) / cov["fixed"]
     rel_s = (cov["servo"] - cov["fixed"]) / cov["fixed"]
@@ -394,11 +459,22 @@ def write_summary():
          ok(max(lat["butler"][1], lat["sweep"][1]) <= 0.05)),
     ]
     lines = ["# 시뮬레이션 결과 요약", "",
-             "`python main.py` 실행 결과. 모든 값은 `config.py`의 가정에 따른 시뮬레이션 값입니다.", "",
-             "## 성공 기준 대비", "", "| 기준 | 시뮬레이션 결과 | 판정 |", "|---|---|---|"]
-    lines += [f"| {a} | {b} | {c} |" for a, b, c in rows]
+             "`python main.py` 실행 결과. 모든 값은 `config.py`의 가정에 따른 시뮬레이션 값입니다.", ""]
+    if real:
+        n = len(RR["mc"]["improvement"])
+        lines += ["- **이상**: 빈 방, 직접 경로 하나, 경로손실 지수 2.5 (기존 모델).",
+                  f"- **현실**: 장애물 투과, 벽 1차 반사, 확산 산란, 사람 몸 차단, 간섭, 하드웨어 불완전성을 넣고 "
+                  f"무작위 장애물 배치 {n}개로 반복한 평균 [95% 신뢰구간]. 판정은 현실 열 기준이며, "
+                  "신뢰구간이 기준선에 걸치면 ⚠️ 경계로 표시합니다.", "",
+                  "## 성공 기준 대비", "",
+                  f"| 기준 | 이상 | 현실 (평균 [95% CI], {n}개 배치) | 판정 (현실 기준) |", "|---|---|---|---|"]
+        for (a, b, c), (rt, rv) in zip(rows, _real_rows(n)):
+            lines.append(f"| {a} | {b} ({c[0]}) | {rt} | {rv or c} |")
+    else:
+        lines += ["## 성공 기준 대비", "", "| 기준 | 시뮬레이션 결과 | 판정 |", "|---|---|---|"]
+        lines += [f"| {a} | {b} | {c} |" for a, b, c in rows]
     lp = R["loop"]
-    lines += ["", "## 세부 결과", "",
+    lines += ["", "## 세부 결과" + (" (이상 조건)" if real else ""), "",
               "### 패치 설계"]
     for name, p in R["patch"].items():
         lines.append(f"- {name}: W={p['W']*1e3:.2f} mm, L={p['L']*1e3:.2f} mm, 인셋 깊이="
@@ -433,12 +509,71 @@ def write_summary():
     lines += ["", "### 28 GHz 확장 (N빔 스위치드 빔포밍, 같은 방)"]
     for (f, n), (b, fx) in R["mmwave"].items():
         lines.append(f"- {f/1e9:.1f} GHz, {n}소자: 빔포밍 {b:.0%} / 고정 {fx:.0%}")
+    if real:
+        lines += _real_sections()
     with open(os.path.join(OUT, "summary.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
     print("\n" + "\n".join(lines))
 
 
+def _real_sections():
+    mc, ref = RR["mc"], RR["ref"]
+    n = len(mc["improvement"])
+    L = ["", f"## 현실 채널 결과 (무작위 장애물 배치 {n}개, 평균 [95% CI])", "",
+         "### 커버 면적 (-60 dBm, 장애물 안쪽 점 제외)",
+         f"- 고정 빔: {_ci('cov_fixed')[0]}",
+         f"- 최적 빔(완벽 판별): 서보 {_ci('cov_servo_oracle')[0]} / 버틀러 {_ci('cov_butler_oracle')[0]}",
+         f"- 실제 판별: RSSI 서보 {_ci('cov_servo_rssi')[0]} / RSSI 버틀러 {_ci('cov_butler_rssi')[0]} / "
+         f"빔 스윕 버틀러 {_ci('cov_butler_sweep')[0]}",
+         f"- 사용자 몸 (방향 무작위, 버틀러 최적 빔): {_ci('cov_body_random')[0]}", "",
+         "### 빔 선택 (최적 빔과 비교)",
+         "장애물과 반사가 있으면 사람이 있는 방향의 빔이 항상 가장 좋은 빔은 아니다.",
+         f"- A. RSSI: 존 정확도 {_ci('acc_rssi')[0]}, 최적 빔 일치 {_ci('oracle_match_rssi')[0]}, "
+         f"빔을 틀린 지점 손실 중앙값 {_ci('sel_loss_rssi', '{:.1f} dB')[0]}",
+         f"- B. 빔 스윕: 존 정확도 {_ci('acc_sweep')[0]}, 최적 빔 일치 {_ci('oracle_match_sweep')[0]}, "
+         f"빔을 틀린 지점 손실 중앙값 {_ci('sel_loss_sweep', '{:.1f} dB')[0]}", "",
+         "### 폐루프 (사용자 이동 + 다른 사람 2명 + 간섭, 순간 수신 전력)"]
+    for k in er.LOOP_KEYS:
+        L.append(f"- {er.LOOP_STYLE[k][0]}: -60 dBm 미만 시간 {_ci(f'loop_outage_{k}', '{:.0%}')[0]}, "
+                 f"평균 수신 {_ci(f'loop_mean_{k}', '{:.1f} dBm')[0]}, "
+                 f"평균 PHY 속도 {_ci(f'loop_rate_{k}', '{:.0f} Mbps')[0]}")
+    keys = {"fixed": "cov_fixed", "servo": "cov_servo_oracle", "butler": "cov_butler_oracle"}
+    L += ["", "### 기준 사무실 (그림 04b~09)",
+          "그림은 기준 사무실 한 곳의 값이다. 이 배치가 무작위 배치 분포에서 어디쯤인지 함께 적는다 "
+          "(표의 판정은 무작위 배치 평균 기준).",
+          "- 최적 빔 커버 면적:"]
+    L += [f"  - {st.MODE_LABEL[m]} {v:.1%}: {er.rank_note(v, mc[keys[m]])}" for m, v in ref["coverage"].items()]
+    L += ["- 현실 조건의 고정 빔 커버 면적이 이상 조건보다 높게 나오는 이유: 이상 모델은 실내 잡동사니 손실을 "
+          "경로손실 지수 2.5에 뭉뚱그려 넣었고, 현실 모델은 자유공간(n=2)에 장애물·반사·몸 차단을 따로 더한다. "
+          "장애물이 적은 방에서는 n=2.5가 더 비관적이다 (그림 08에서 3GPP InH LOS 대비 +1.5 dB, 그림 09 1→2단계).",
+          f"- 버틀러 + 빔 스윕 폐루프 평균 PHY 속도: 간섭 없음 {ref['rate']['off']:.0f} Mbps → "
+          f"간섭 있음 {ref['rate']['on']:.0f} Mbps",
+          "- 송신 전력 민감도 (고정 → 서보 / 버틀러, 최적 빔):"]
+    for p, c in ref["tx_sweep"].items():
+        L.append(f"  - {p:+.0f} dBm: {c['fixed']:.0%} → {c['servo']:.0%} / {c['butler']:.0%}")
+    L.append("- 28 GHz 확장 (현실 채널, 최적 빔 / 고정):")
+    for (f, nn), (b, fx) in ref["mmwave"].items():
+        L.append(f"  - {f/1e9:.1f} GHz, {nn}소자: {b:.0%} / {fx:.0%}")
+    L += ["", "### 요인별 기여도 (기준 사무실, 최적 빔 커버 면적: 고정 / 서보 / 버틀러)"]
+    for name, a, b, c in ref["factors"]:
+        L.append(f"- {name}: {a:.0%} / {b:.0%} / {c:.0%}")
+    v = ref["validation"]
+    L += ["", "### 모델 검증 (그림 08)",
+          f"- 실효 경로손실과 3GPP TR 38.901 InH-Office의 차이 (d ≥ 2 m, 중앙값): "
+          f"LOS {v['median_resid_los_db']:+.1f} dB, NLOS {v['median_resid_nlos_db']:+.1f} dB "
+          f"(LOS {v['n_los']}점, NLOS {v['n_nlos']}점)",
+          "", "## 모델 가정과 한계", ""] + [f"- {x}" for x in LIMITS]
+    L += ["", "## 파라미터 출처", "",
+          "`config.py` 현실 채널 절의 값. \"검증 필요\"는 원문을 직접 확인하지 못한 값, \"가정\"은 문헌 값이 아닌 설계 가정입니다 (실측으로 교체 권장).", "",
+          "| 파라미터 | 값 | 출처 / 근거 |", "|---|---|---|"] + _source_rows()
+    return L
+
+
 if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="빔포밍 시뮬레이션 실험")
+    ap.add_argument("--ideal-only", action="store_true", help="이상 조건 실험만 실행 (기존 동작)")
+    ap.add_argument("--layouts", type=int, default=cfg.N_LAYOUTS, help="현실 채널 몬테카를로 배치 수")
+    args = ap.parse_args()
     system = st.BeamSystem()
     locators = make_locators(system, rng)
     exp_patch()
@@ -448,4 +583,8 @@ if __name__ == "__main__":
     exp_zone(system, locators)
     exp_closed_loop(system, locators)
     exp_mmwave(system)
-    write_summary()
+    if not args.ideal_only:
+        RR["ref"] = er.run_reference(OUT, args.layouts)
+        print(f"[R7] 현실 채널 몬테카를로 (무작위 배치 {args.layouts}개)")
+        RR["mc"] = er.run_monte_carlo(args.layouts)
+    write_summary(real=not args.ideal_only)
