@@ -31,7 +31,6 @@ if args.snapshot:
     matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt                                    # noqa: E402
-from matplotlib import font_manager                                # noqa: E402
 from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch, Polygon, Rectangle  # noqa: E402
 from matplotlib.transforms import Bbox                             # noqa: E402
 
@@ -39,6 +38,7 @@ import antenna as ant                                              # noqa: E402
 import config as cfg                                               # noqa: E402
 import environment as env                                          # noqa: E402
 import steering as st                                              # noqa: E402
+from fonts import setup_korean_font                                # noqa: E402
 
 # ------------------------------------------------------------------ 스타일
 BG, PANEL, FG, DIM, LINE = "#0d1117", "#161b22", "#e6edf3", "#8b949e", "#30363d"
@@ -47,18 +47,8 @@ COLOR = {"fixed": "#9ea7b3", "servo": "#58a6ff", "butler": "#ff7b72", "sweep": "
 TH = cfg.COVERAGE_TH_DBM
 
 
-def pick_korean_font():
-    names = {f.name for f in font_manager.fontManager.ttflist}
-    for cand in ("Malgun Gothic", "NanumGothic", "NanumBarunGothic", "Noto Sans CJK KR",
-                 "Noto Sans KR", "AppleGothic"):
-        if cand in names:
-            return cand
-    print("경고: 한글 글꼴을 찾지 못했습니다 (라즈베리파이: sudo apt install fonts-nanum)")
-    return "DejaVu Sans"
-
-
-plt.rcParams.update({
-    "font.family": pick_korean_font(), "axes.unicode_minus": False, "toolbar": "None",
+setup_korean_font(**{
+    "toolbar": "None",
     "figure.facecolor": BG, "axes.facecolor": BG, "savefig.facecolor": BG,
     "text.color": FG, "axes.labelcolor": FG, "axes.edgecolor": LINE,
     "xtick.color": DIM, "ytick.color": DIM, "grid.color": LINE, "font.size": 13,

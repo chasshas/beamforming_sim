@@ -22,7 +22,9 @@ if args.save:
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation, PillowWriter
 
-plt.rcParams.update({"font.family": "Malgun Gothic", "axes.unicode_minus": False})
+from fonts import setup_korean_font
+
+setup_korean_font()
 
 rng = np.random.default_rng(cfg.RNG_SEED)
 system = st.BeamSystem()
