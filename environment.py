@@ -25,20 +25,62 @@ def true_zone(x, y):
 
 # ---------------- 채널 ----------------
 def path_loss_db(d, freq=cfg.FREQ, n=cfg.PL_EXP):
+    """로그거리 경로손실 (1 m 자유공간 기준). 태그 RSSI, "legacy" 모델, 전시 체험 장면에서 사용."""
     d = np.maximum(d, 0.1)
     lam = cfg.C0 / freq
     return 20 * np.log10(4 * np.pi / lam) + 10 * n * np.log10(d)
 
 
-def received_power_dbm(x, y, gain_dbi, freq=cfg.FREQ):
-    return cfg.TX_POWER_DBM + gain_dbi + cfg.RX_GAIN_DBI - path_loss_db(np.hypot(x, y), freq)
+def _itu(alpha, beta, gamma):
+    # ITU-R P.1238-12 (08/2023) 식 (1): Lb = 10α·log10(d) + β + 10γ·log10(f[GHz])
+    return lambda d, f: 10 * alpha * np.log10(d) + beta + 10 * gamma * np.log10(f / 1e9)
+
+
+def _inh_los(d, f):
+    # 3GPP TR 38.901 표 7.4.1-1, InH-Office LOS (1 m ≤ d3D ≤ 150 m)
+    return 32.4 + 17.3 * np.log10(d) + 20 * np.log10(f / 1e9)
+
+
+def _inh_nlos(d, f):
+    # 3GPP TR 38.901 표 7.4.1-1, InH-Office NLOS = max(PL_LOS, PL'_NLOS)
+    return np.maximum(_inh_los(d, f), 17.3 + 38.3 * np.log10(d) + 24.9 * np.log10(f / 1e9))
+
+
+# name: (경로손실 함수 (d[m], f[Hz]) → dB, 섀도잉 σ [dB], 섀도잉 상관 거리 [m], 최소 거리 [m], 설명)
+# ITU-R P.1238은 상관 거리를 주지 않으므로 같은 실내 사무실의 3GPP 값(LOS 10 m, NLOS 6 m)을 쓴다.
+CHANNEL_MODELS = {
+    "legacy":          (lambda d, f: path_loss_db(d, f, cfg.PL_EXP), 0.0, 1.5, 0.1,
+                        f"이전 버전: 로그거리 n={cfg.PL_EXP}, 섀도잉 없음"),
+    "itu_office_los":  (_itu(1.46, 34.62, 2.03), 3.76, 10.0, 1.0,
+                        "ITU-R P.1238-12 사무실 LoS (α 1.46, σ 3.76 dB; 권고 거리 2~27 m)"),
+    "itu_office_nlos": (_itu(2.46, 29.53, 2.38), 5.04, 6.0, 1.0,
+                        "ITU-R P.1238-12 사무실 NLoS (α 2.46, σ 5.04 dB; 권고 거리 4~30 m)"),
+    "3gpp_inh_los":    (_inh_los, 3.0, 10.0, 1.0,
+                        "3GPP TR 38.901 InH-Office LOS (σ 3 dB, 상관 거리 10 m)"),
+    "3gpp_inh_nlos":   (_inh_nlos, 8.03, 6.0, 1.0,
+                        "3GPP TR 38.901 InH-Office NLOS (σ 8.03 dB, 상관 거리 6 m)"),
+}
+
+
+def link_loss_db(d, freq=cfg.FREQ, model=None):
+    """5.8 GHz(또는 freq) 데이터 링크의 중앙값 경로손실 [dB]. model 기본값은 cfg.CHANNEL_MODEL.
+    모델의 최소 거리보다 가까운 곳은 최소 거리 값으로 고정 (3GPP: d3D ≥ 1 m)."""
+    fn, _, _, dmin, _ = CHANNEL_MODELS[model or cfg.CHANNEL_MODEL]
+    return fn(np.maximum(d, dmin), freq)
+
+
+def received_power_dbm(x, y, gain_dbi, freq=cfg.FREQ, shadow_db=0.0):
+    """중앙값 수신 전력 + 섀도잉(shadow_db, LinkChannel에서 얻음)."""
+    return (cfg.TX_POWER_DBM + gain_dbi + cfg.RX_GAIN_DBI
+            - link_loss_db(np.hypot(x, y), freq) + shadow_db)
 
 
 # ---------------- RSSI (태그 → 앵커) ----------------
 class ShadowMaps:
     """n개의 정적 섀도잉 지도 (공간 상관 가우시안, 표준편차 sigma)."""
 
-    def __init__(self, rng, n, sigma, corr=cfg.SHADOW_CORR_M, res=0.1):
+    def __init__(self, rng, n, sigma, corr=None, res=0.1):
+        corr = cfg.SHADOW_CORR_M if corr is None else corr
         self.res = res
         self.xs = np.arange(cfg.ROOM_X[0], cfg.ROOM_X[1] + 1e-9, res)
         self.ys = np.arange(cfg.ROOM_Y[0], cfg.ROOM_Y[1] + 1e-9, res)
@@ -51,6 +93,49 @@ class ShadowMaps:
         ix = np.clip(np.round((np.asarray(x) - self.xs[0]) / self.res).astype(int), 0, len(self.xs) - 1)
         iy = np.clip(np.round((np.asarray(y) - self.ys[0]) / self.res).astype(int), 0, len(self.ys) - 1)
         return np.stack([s[iy, ix] for s in self.maps], axis=-1)
+
+
+class CorrelatedShadow(ShadowMaps):
+    """앙상블 기준으로 정규화한 공간 상관 섀도잉 (데이터 링크용).
+    ShadowMaps는 지도 하나의 공간 표준편차로 정규화하므로, 상관 거리가 방 크기와 비슷하면
+    방 안의 작은 변동이 σ로 부풀려진다. 여기서는 방보다 넓게 생성한 뒤 잘라내고, 가우시안 필터의
+    이론적 출력 표준편차로 나눠 위치마다 주변 분포가 N(0, σ²)가 되게 한다.
+    자기상관은 exp(−Δ²/d_corr²)로, 거리 d_corr에서 e⁻¹ (3GPP 상관 거리 정의의 e⁻¹ 지점과 맞춤)."""
+
+    def __init__(self, rng, n, sigma, corr, res=0.1):
+        self.res = res
+        self.xs = np.arange(cfg.ROOM_X[0], cfg.ROOM_X[1] + 1e-9, res)
+        self.ys = np.arange(cfg.ROOM_Y[0], cfg.ROOM_Y[1] + 1e-9, res)
+        k = corr / 2 / res                       # 필터 σ [격자]: ACF = exp(-Δ²/(4k²))
+        pad = int(np.ceil(3 * k))
+        shape = (len(self.ys) + 2 * pad, len(self.xs) + 2 * pad)
+        norm = 1 / (2 * np.sqrt(np.pi) * k)      # 2D 가우시안 필터를 거친 단위 백색잡음의 표준편차
+        self.maps = []
+        for _ in range(n):
+            if sigma <= 0:
+                self.maps.append(np.zeros((len(self.ys), len(self.xs))))
+                continue
+            s = gaussian_filter(rng.standard_normal(shape), k, mode="constant", truncate=4.0)
+            self.maps.append(s[pad:pad + len(self.ys), pad:pad + len(self.xs)] / norm * sigma)
+
+
+class LinkChannel:
+    """5.8 GHz 데이터 링크의 환경 1세트: 위치별 공통 섀도잉 + 버틀러 빔별 다중경로 편차 (둘 다 공간 상관)."""
+
+    def __init__(self, rng, model=None):
+        self.model = model or cfg.CHANNEL_MODEL
+        _, sigma, corr, _, self.label = CHANNEL_MODELS[self.model]
+        self.sigma = sigma * cfg.SHADOW_SCALE
+        self.common = CorrelatedShadow(rng, 1, self.sigma, corr)
+        self.beam = ShadowMaps(rng, 4, cfg.BEAM_SHADOW_SIGMA_DB)
+
+    def shadow_at(self, x, y):
+        """공통 섀도잉 [dB], x와 같은 shape."""
+        return self.common.at(x, y)[..., 0]
+
+    def beam_dev_at(self, x, y):
+        """버틀러 빔별 편차 [dB], shape (..., 4)."""
+        return self.beam.at(x, y)
 
 
 class RssiField:
