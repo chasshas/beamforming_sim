@@ -37,15 +37,39 @@ class BeamSystem:
     def state_for_zone(self, mode, zone):
         return {"fixed": 0, "servo": self.zone_angles[zone], "butler": zone}[mode]
 
-    def coverage_map(self, mode, X, Y, zone_map=None):
-        """각 위치에서 (해당 존으로 빔을 돌렸을 때) 수신 전력 [dBm]."""
+    def coverage_map(self, mode, X, Y, zone_map=None, channel=None):
+        """각 위치에서 (해당 존으로 빔을 돌렸을 때) 수신 전력 [dBm].
+        zone_map: 위치별로 고른 존/빔 (기본: 기하학적 존). channel: env.LinkChannel (없으면 섀도잉 없음)."""
         az = env.azimuth_deg(X, Y)
         zones = env.true_zone(X, Y) if zone_map is None else zone_map
-        g = np.zeros_like(X)
+        g = np.zeros(np.shape(X))
         for z in range(4):
             m = zones == z
             g[m] = self.gain(mode, az[m], self.state_for_zone(mode, z))
-        return env.received_power_dbm(X, Y, g)
+        shadow = 0.0
+        if channel is not None:
+            shadow = channel.shadow_at(X, Y)
+            if mode == "butler" and cfg.BEAM_DEV_IS_REAL:
+                shadow = shadow + np.take_along_axis(channel.beam_dev_at(X, Y),
+                                                     np.asarray(zones)[..., None], -1)[..., 0]
+        return env.received_power_dbm(X, Y, g, shadow_db=shadow)
+
+    def candidate_powers(self, mode, x, y, channel=None):
+        """서보(4방향) 또는 버틀러(4빔) 후보별 실제 수신 전력 [dBm], shape (..., 4)."""
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        az = env.azimuth_deg(x, y)
+        g = np.stack([self.gain(mode, az, self.state_for_zone(mode, b)) for b in range(4)], -1)
+        p = env.received_power_dbm(x[..., None], y[..., None], g)
+        if channel is not None:
+            p = p + channel.shadow_at(x, y)[..., None]
+            if mode == "butler" and cfg.BEAM_DEV_IS_REAL:
+                p = p + channel.beam_dev_at(x, y)
+        return p
+
+    def oracle(self, mode, x, y, channel=None):
+        """오라클: 4개 후보 중 실제 수신 전력이 가장 큰 빔/방향. (index, 전력[dBm])"""
+        p = self.candidate_powers(mode, x, y, channel)
+        return p.argmax(-1), p.max(-1)
 
 
 # ---------------- 폐루프 시뮬레이션 ----------------
@@ -64,8 +88,21 @@ def walk(path=DEFAULT_PATH, speed=1.0, dt=0.005):
     return t, path[i] + frac * seg[i]
 
 
-def simulate_closed_loop(system, locator, path=DEFAULT_PATH, speed=1.0, dt=0.005):
-    """locator: env.RssiLocator(방식 A) 또는 BeamSweep(방식 B). observe(x, y) → 존 추정."""
+def random_path(rng, n=7, min_step=3.0):
+    """방 안 무작위 이동 경로 (연속 지점 간 최소 min_step m). 전시 모드와 같은 규칙."""
+    lo, hi = [cfg.ROOM_X[0] + 1, cfg.ROOM_Y[0] + 0.7], [cfg.ROOM_X[1] - 1, cfg.ROOM_Y[1] - 0.7]
+    pts = [rng.uniform(lo, hi)]
+    while len(pts) < n:
+        p = rng.uniform(lo, hi)
+        if np.hypot(*(p - pts[-1])) > min_step:
+            pts.append(p)
+    return np.array(pts)
+
+
+def simulate_closed_loop(system, locator, path=DEFAULT_PATH, speed=1.0, dt=0.005, channel=None):
+    """locator: env.RssiLocator(방식 A) 또는 BeamSweep(방식 B). observe(x, y) → 존 추정.
+    channel: env.LinkChannel이면 수신 전력에 섀도잉(버틀러는 빔별 편차 포함)을 더하고,
+    서보·버틀러 각각의 오라클(그 순간 가장 센 후보) 전력도 함께 돌려준다."""
     t, pos = walk(path, speed, dt)
     az = env.azimuth_deg(pos[:, 0], pos[:, 1])
     tz = env.true_zone(pos[:, 0], pos[:, 1])
@@ -122,9 +159,14 @@ def simulate_closed_loop(system, locator, path=DEFAULT_PATH, speed=1.0, dt=0.005
         for m, st in (("fixed", 0), ("servo", servo_angle), ("butler", butler_beam)):
             out[m][k] = system.gain(m, az[k], st)
 
+    shadow = 0.0 if channel is None else channel.shadow_at(pos[:, 0], pos[:, 1])
     for m in MODES:
-        out[m] = env.received_power_dbm(pos[:, 0], pos[:, 1], out[m])
-    return dict(t=t, pos=pos, rx=out, true_zone=tz, est_zone=est_zone,
+        out[m] = env.received_power_dbm(pos[:, 0], pos[:, 1], out[m], shadow_db=shadow)
+    if channel is not None and cfg.BEAM_DEV_IS_REAL:
+        dev = channel.beam_dev_at(pos[:, 0], pos[:, 1])
+        out["butler"] = out["butler"] + dev[np.arange(len(t)), butler_trace]
+    oracle = {m: system.oracle(m, pos[:, 0], pos[:, 1], channel)[1] for m in ("servo", "butler")}
+    return dict(t=t, pos=pos, rx=out, true_zone=tz, est_zone=est_zone, oracle=oracle,
                 servo_angle=servo_trace, butler_beam=butler_trace, latency=latency)
 
 
@@ -135,16 +177,17 @@ class BeamSweep:
     name = "빔 스윕"
     delay = 4 * cfg.SWEEP_DWELL_S
 
-    def __init__(self, system, rng):
+    def __init__(self, system, rng, channel=None):
+        """channel: 평가할 환경의 env.LinkChannel. 없으면 새로 만든다 (전시·데모 호환)."""
         self.system, self.rng = system, rng
-        self.beam_shadow = env.ShadowMaps(rng, 4, cfg.BEAM_SHADOW_SIGMA_DB)
+        self.channel = env.LinkChannel(rng) if channel is None else channel
 
-    def measure(self, x, y, n_avg=cfg.SWEEP_SAMPLES):
-        """빔별 수신 세기 [dBm], shape (..., 4)."""
-        x, y = np.asarray(x, float), np.asarray(y, float)
-        az = env.azimuth_deg(x, y)
-        g = np.stack([self.system.gain("butler", az, b) for b in range(4)], axis=-1)
-        p = env.received_power_dbm(x[..., None], y[..., None], g) + self.beam_shadow.at(x, y)
+    def measure(self, x, y, n_avg=None):
+        """빔별 수신 세기 측정값 [dBm], shape (..., 4): 실제 빔별 전력 + 샘플 잡음 평균, 1 dB 양자화."""
+        n_avg = cfg.SWEEP_SAMPLES if n_avg is None else n_avg
+        p = self.system.candidate_powers("butler", x, y, self.channel)
+        if not cfg.BEAM_DEV_IS_REAL:                 # 이전 동작: 빔별 편차는 측정 오차로만
+            p = p + self.channel.beam_dev_at(x, y)
         noise = self.rng.normal(0, cfg.FADING_SIGMA_DB, p.shape + (n_avg,)).mean(-1)
         return np.round(p + noise)
 

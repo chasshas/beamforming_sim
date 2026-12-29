@@ -1,0 +1,95 @@
+{
+  "python": "3.13.18",
+  "platform": "Linux-6.18.44-fc-v3140-x86_64-with-glibc2.39",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "matplotlib": "3.11.2",
+  "git_commit": "7ea33f4",
+  "elapsed_s": 240.5,
+  "seed_rule": "환경 i, 실험 s의 난수 = numpy.random.default_rng([RNG_SEED, s, i]); s: 존·커버리지 1, 폐루프 2, 민감도 3. 패치·버틀러 공차는 default_rng([RNG_SEED, 10]), default_rng([RNG_SEED, 11])",
+  "config": {
+    "ANCHORS": [
+      [
+        -6.0,
+        5.0
+      ],
+      [
+        6.0,
+        5.0
+      ],
+      [
+        0.0,
+        10.0
+      ]
+    ],
+    "BEAM_DEV_IS_REAL": true,
+    "BEAM_SHADOW_SIGMA_DB": 2.0,
+    "BUTLER_LOSS_DB": 1.5,
+    "C0": 299792458.0,
+    "CALIB_SAMPLES_PER_ZONE": 150,
+    "CHANNEL_MODEL": "3gpp_inh_los",
+    "COVERAGE_TH_DBM": -60.0,
+    "ELEM_COS_N": 1.5,
+    "FADING_SIGMA_DB": 3.0,
+    "FINAL_SUBSTRATE": "RO4350B 0.762t",
+    "FREQ": 5800000000.0,
+    "FREQ_MMWAVE": 28000000000.0,
+    "GRID_RES": 0.1,
+    "HOST_LATENCY_S": 0.005,
+    "KNN_K": 7,
+    "MC_GRID_RES": 0.2,
+    "MC_LOOP_RUNS": 100,
+    "MC_RUNS": 200,
+    "NULL_FILL_DB": -25.0,
+    "N_ELEM": 4,
+    "PL_EXP": 2.5,
+    "RNG_SEED": 7,
+    "ROOM_X": [
+      -6.0,
+      6.0
+    ],
+    "ROOM_Y": [
+      0.5,
+      10.0
+    ],
+    "RSSI_WINDOW": 5,
+    "RX_GAIN_DBI": 0.0,
+    "SCAN_PERIOD_S": 0.1,
+    "SENS_RUNS": 40,
+    "SERVO_DEADTIME_S": 0.02,
+    "SERVO_LIMIT_DEG": 90.0,
+    "SERVO_SETTLE_S": 0.08,
+    "SERVO_SPEED_DPS": 300.0,
+    "SHADOW_CORR_M": 1.5,
+    "SHADOW_SCALE": 1.0,
+    "SHADOW_SIGMA_DB": 4.0,
+    "SPACING_WL": 0.5,
+    "SPLITTER_LOSS_DB": 0.5,
+    "SUBSTRATES": {
+      "FR-4 1.6t": {
+        "er": 4.4,
+        "h": 0.0016,
+        "tand": 0.02
+      },
+      "RO4350B 0.762t": {
+        "er": 3.66,
+        "h": 0.000762,
+        "tand": 0.0037
+      }
+    },
+    "SWEEP_DWELL_S": 0.005,
+    "SWEEP_SAMPLES": 4,
+    "SWITCH_TIME_S": 1e-06,
+    "TAG_FREQ": 2440000000.0,
+    "TAG_PL_EXP": 2.2,
+    "TAG_TX_DBM": 8.0,
+    "TX_POWER_DBM": 5.0,
+    "ZONE_EDGES_DEG": [
+      -90.0,
+      -30.0,
+      0.0,
+      30.0,
+      90.0
+    ]
+  }
+}

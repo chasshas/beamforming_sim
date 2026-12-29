@@ -25,8 +25,27 @@ ROOM_Y = (0.5, 10.0)            # 방 세로 [m]
 GRID_RES = 0.1                  # 커버리지 맵 격자 [m]
 TX_POWER_DBM = 5.0              # 빔 안테나 송신 전력 (커버리지가 '부족한' 상황을 만들기 위한 값, 스윕으로 민감도 확인)
 RX_GAIN_DBI = 0.0               # 사용자 단말 안테나
-PL_EXP = 2.5                    # 실내 경로손실 지수
+PL_EXP = 2.5                    # 실내 경로손실 지수 ("legacy" 모델과 전시 체험 장면에서 사용)
 COVERAGE_TH_DBM = -60.0         # 커버리지 판정 기준 (성공 기준: −60 dBm)
+
+# 5.8 GHz 데이터 링크 채널 모델 (environment.CHANNEL_MODELS 참고)
+#   "legacy"          : 이전 버전. 로그거리 n = PL_EXP, 섀도잉 없음
+#   "itu_office_los"  : ITU-R P.1238-12 사이트 일반 모델, 사무실 LoS (σ 3.76 dB)
+#   "itu_office_nlos" : ITU-R P.1238-12 사이트 일반 모델, 사무실 NLoS (σ 5.04 dB)
+#   "3gpp_inh_los"    : 3GPP TR 38.901 InH-Office LOS (σ 3 dB, 상관 거리 10 m)
+#   "3gpp_inh_nlos"   : 3GPP TR 38.901 InH-Office NLOS (σ 8.03 dB, 상관 거리 6 m)
+CHANNEL_MODEL = "3gpp_inh_los"  # AP가 앞벽에서 방 전체를 직접 보는 구조이므로 LOS가 기본
+SHADOW_SCALE = 1.0              # 섀도잉 σ 배율 (민감도 분석용, 0이면 섀도잉 없음)
+# 빔별 다중경로 편차(BEAM_SHADOW_SIGMA_DB)를 실제 채널로 볼지 여부.
+# True: 빔마다 실제 수신 세기가 다르고, 최적 빔(오라클)도 그 차이를 반영. 빔 스윕은 그 실제 값을 잡음과 함께 측정.
+# False: 이전 버전처럼 빔 스윕의 측정 오차로만 취급.
+BEAM_DEV_IS_REAL = True
+
+# ---------------- 몬테카를로 / 재현성 ----------------
+MC_RUNS = 200                   # 존 판별·커버리지 평가 환경 수 (환경 = 섀도잉 지도 + 캘리브레이션 1세트)
+MC_LOOP_RUNS = 100              # 폐루프 평가 환경 수 (환경마다 무작위 이동 경로)
+SENS_RUNS = 40                  # 민감도 분석에서 설정 하나당 환경 수
+MC_GRID_RES = 0.2               # 몬테카를로 평가 격자 [m]
 
 # ---------------- 위치 추적 (ESP32 RSSI) ----------------
 ANCHORS = np.array([[-6.0, 5.0],   # 앵커 1: 왼쪽 벽
@@ -62,4 +81,4 @@ SWITCH_TIME_S = 1e-6            # SP4T 스위칭 (수 µs 이하)
 # ---------------- 28 GHz 확장 ----------------
 FREQ_MMWAVE = 28e9
 
-RNG_SEED = 7
+RNG_SEED = 7                    # 환경 i의 난수 = np.random.default_rng([RNG_SEED, i])
